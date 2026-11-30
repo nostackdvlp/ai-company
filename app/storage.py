@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -43,7 +44,14 @@ async def startup_sync() -> None:
         target = root / f"project_{f['project_id']}" / f["path"]
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(f["content"] or "", encoding="utf-8")
+            content = f["content"] or ""
+            if content.startswith("base64:"):  # загруженный пользователем двоичный файл
+                try:
+                    target.write_bytes(base64.b64decode(content[7:]))
+                except (ValueError, TypeError):
+                    continue
+            else:
+                target.write_text(content, encoding="utf-8")
             restored += 1
     if restored:
         log.info("восстановлено файлов проектов из базы: %s", restored)

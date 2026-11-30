@@ -1,7 +1,10 @@
 """Действия владельца — общие для Telegram-бота и веб-панели."""
 from __future__ import annotations
 
-from . import db
+import shutil
+from pathlib import Path
+
+from . import config, db
 
 FINISHED = ("done", "failed", "cancelled", "rejected")
 
@@ -46,6 +49,18 @@ async def stop(pid: int, source: str = "telegram") -> str:
     await db.update_project(pid, status="cancelled")
     await db.log_event(pid, "owner", "cancel", f"остановлен владельцем ({source})")
     return f"🚫 Проект #{pid} остановлен."
+
+
+async def delete_project(pid: int, source: str = "web") -> str:
+    """Убирает остановленный/отклонённый проект вместе с файлами и записями."""
+    p = await db.get_project(pid)
+    if not p:
+        raise ValueError("Проект не найден.")
+    if p["status"] not in ("cancelled", "rejected", "failed"):
+        raise ValueError("Удалить можно только остановленный, отклонённый или упавший проект.")
+    shutil.rmtree(Path(config.WORKSPACE_DIR) / f"project_{pid}", ignore_errors=True)
+    await db.delete_project(pid)
+    return f"Проект #{pid} удалён."
 
 
 async def resume(pid: int, source: str = "web") -> str:

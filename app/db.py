@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from sqlalchemy import (
     Column, Float, ForeignKey, Integer, MetaData, String, Table, Text, Boolean,
-    case, insert, select, update, func,
+    case, delete, insert, select, update, func,
 )
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -280,6 +280,23 @@ async def get_task(tid: int) -> Optional[dict]:
 async def project_events(pid: int, limit: int = 200) -> list[dict]:
     return await fetch_all(select(events).where(events.c.project_id == pid)
                            .order_by(events.c.id.desc()).limit(limit))
+
+
+async def project_messages(pid: int, limit: int = 20) -> list[dict]:
+    """Сообщения владельца по ходу работы, от старых к новым."""
+    rows = await fetch_all(select(events)
+                           .where(events.c.project_id == pid, events.c.kind == "message")
+                           .order_by(events.c.id.desc()).limit(limit))
+    return list(reversed(rows))
+
+
+async def delete_project(pid: int) -> None:
+    """Удаляет проект со всеми задачами, событиями и файлами (безвозвратно)."""
+    async with engine.begin() as conn:
+        await conn.execute(delete(events).where(events.c.project_id == pid))
+        await conn.execute(delete(tasks).where(tasks.c.project_id == pid))
+        await conn.execute(delete(files).where(files.c.project_id == pid))
+        await conn.execute(delete(projects).where(projects.c.id == pid))
 
 
 async def project_counts() -> dict:

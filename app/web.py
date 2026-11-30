@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import base64
 import io
 import os
 import re
@@ -27,6 +28,15 @@ ENV_FILE = Path(os.environ.get("ENV_FILE", ".env"))
 
 class GoalIn(BaseModel):
     goal: str
+
+
+class MessageIn(BaseModel):
+    text: str
+
+
+class UploadIn(BaseModel):
+    filename: str
+    content_base64: str
 
 
 class RoutesIn(BaseModel):
@@ -161,9 +171,57 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
         return {
             "project": p, "tasks": tasks,
             "events": await db.project_events(pid, 150),
+            "messages": await db.project_messages(pid, 50),
             "files": _list_files(pid),
             "activity": [i for i in orchestrator.activity() if i["project_id"] == pid],
         }
+
+    @app.delete("/api/projects/{pid}")
+    async def delete_project(pid: int):
+        orchestrator.cancel_project_jobs(pid)
+        return {"message": await actions.delete_project(pid, source="web")}
+
+    # Внимание: эти маршруты объявлены до /{action}, иначе FastAPI примет их за действие.
+    @app.post("/api/projects/{pid}/message")
+    async def post_message(pid: int, body: MessageIn):
+        p = await db.get_project(pid)
+        if not p:
+            raise HTTPException(404, "проект не найден")
+        text = body.text.strip()
+        if not text:
+            raise ValueError("сообщение пустое")
+        if len(text) > 8000:
+            raise ValueError("слишком длинное сообщение (до 8000 символов)")
+        await db.log_event(pid, "owner", "message", text)
+        return {"message": "Сообщение добавлено — команда учтёт его в следующих задачах"}
+
+    @app.post("/api/projects/{pid}/upload")
+    async def upload_file(pid: int, body: UploadIn):
+        p = await db.get_project(pid)
+        if not p:
+            raise HTTPException(404, "проект не найден")
+        name = re.sub(r"[^\w.\- ()]", "_", Path(body.filename or "").name)[:120].strip()
+        if not name or name.startswith("."):
+            raise ValueError("нужно имя файла")
+        try:
+            raw = base64.b64decode(body.content_base64 or "", validate=True)
+        except (ValueError, TypeError):
+            raise ValueError("файл повреждён при загрузке")
+        if not raw:
+            raise ValueError("файл пустой")
+        if len(raw) > 3 * 1024 * 1024:
+            raise ValueError("файл больше 3 МБ")
+        rel = f"uploads/{name}"
+        target = _project_dir(pid) / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+        try:
+            await db.save_file(pid, rel, raw.decode("utf-8"))
+            kind = "текст"
+        except UnicodeDecodeError:
+            await db.save_file(pid, rel, "base64:" + base64.b64encode(raw).decode("ascii"))
+            kind = "файл"
+        return {"message": f"Загружено ({kind}): {rel}", "path": rel}
 
     @app.post("/api/projects/{pid}/{action}")
     async def project_action(pid: int, action: str):

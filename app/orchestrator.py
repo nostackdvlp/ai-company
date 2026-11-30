@@ -134,6 +134,16 @@ class Orchestrator:
                 started += 1
         return started
 
+    def cancel_project_jobs(self, pid: int) -> None:
+        """Снимает все фоновые работы проекта — например, перед удалением."""
+        for key, info in list(self.job_info.items()):
+            if info.get("project_id") != pid:
+                continue
+            job = self.jobs.pop(key, None)
+            if job is not None:
+                job.cancel()
+            self.job_info.pop(key, None)
+
     def activity(self) -> list[dict]:
         now = time.time()
         return [{**info, "seconds": int(now - info["started"])} for info in self.job_info.values()]
@@ -308,7 +318,7 @@ class Orchestrator:
         platform = selfdev.is_platform(p["goal"])
         own_code = selfdev.TOOLS if platform and role.key in ("cto", "developer", "qa") else ()
         await db.update_task(t["id"], status="running")
-        user = _task_context(p, t, by_seq)
+        user = await _task_context(p, t, by_seq)
         try:
             out = await self._agent(pid, role.tier, role.system_prompt(), user, tuple(role.tools) + own_code,
                                     job_key=f"task:{t['id']}", task_id=t["id"], actor=role.key,
@@ -467,7 +477,7 @@ def _validate_plan(plan: dict) -> list[dict]:
     return tasks
 
 
-def _task_context(p: dict, t: dict, by_seq: dict) -> str:
+async def _task_context(p: dict, t: dict, by_seq: dict) -> str:
     parts = [
         f"Цель проекта (от владельца): {p['goal']}",
         f"План CEO: {p['plan_summary']}",
@@ -488,6 +498,10 @@ def _task_context(p: dict, t: dict, by_seq: dict) -> str:
     if t["review_notes"]:
         parts.append(f"\nПредыдущий вариант:\n{t['result'][:RESULT_LIMIT]}\n\n"
                      f"Замечания QA, которые нужно исправить:\n{t['review_notes']}")
+    messages = await db.project_messages(p["id"], 10)
+    if messages:
+        parts.append("\nУказания владельца, добавленные по ходу работы (соблюдай их):\n" +
+                     "\n".join(f"- {m['content'][:1500]}" for m in messages))
     if selfdev.is_platform(p["goal"]):
         parts.append(_platform_brief())
     return "\n".join(parts)
