@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Any, Optional
 
@@ -15,7 +16,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from . import config
+from . import config, migrations
+
+log = logging.getLogger("db")
 
 metadata = MetaData()
 
@@ -122,6 +125,9 @@ async def init() -> None:
     engine = create_async_engine(config.DATABASE_URL, **kwargs)
     async with engine.begin() as conn:
         await conn.run_sync(metadata.create_all)
+    added = await migrations.ensure_schema(engine, metadata)
+    if added:
+        log.info("схема обновлена, добавлены колонки: %s", ", ".join(added))
     await load_settings()
 
 
