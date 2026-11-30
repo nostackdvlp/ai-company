@@ -85,7 +85,9 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
 
     @app.get("/health")
     async def health():
-        return {"ok": True, "jobs": len(orchestrator.jobs)}
+        return {"ok": True, "jobs": len(orchestrator.jobs),
+                "commit": (os.getenv("RENDER_GIT_COMMIT") or "")[:7],
+                "max_tokens": config.LLM_MAX_TOKENS}
 
     @app.get("/", response_class=HTMLResponse)
     async def index():
