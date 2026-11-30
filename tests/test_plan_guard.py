@@ -100,6 +100,14 @@ def make_router():
     return router, lane
 
 
+def test_platform_brief_points_to_code_write() -> None:
+    """Задача по платформе должна менять app/static/index.html через code_write."""
+    from app.orchestrator import _platform_brief
+    brief = _platform_brief()
+    assert "app/static/index.html" in brief
+    assert "code_write" in brief and "write" in brief
+
+
 def test_write_page_limit() -> None:
     """Большой файл одним куском обрывается — просим писать страницами."""
     from app import config, selfdev
@@ -226,6 +234,7 @@ def main() -> None:
     test_capabilities_strip()
     test_human_task_by_title_only()
     test_requirements_task_survives()
+    test_platform_brief_points_to_code_write()
     test_write_page_limit()
     test_health_order()
     test_hedge_wins_with_fast_route()

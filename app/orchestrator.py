@@ -393,6 +393,7 @@ class Orchestrator:
         platform = selfdev.is_platform(p["goal"])
         own_code = selfdev.TOOLS if platform and role.key in ("cto", "developer", "qa") else ()
         await db.update_task(t["id"], status="running")
+        before = _platform_patch_state() if platform else ()
         user = await _task_context(p, t, by_seq)
         wanted = tuple(role.tools) + own_code
         try:
@@ -414,6 +415,11 @@ class Orchestrator:
         saved = await _save_files(pid, out.get("files"))
         if saved:
             result += "\n\nФайлы: " + ", ".join(saved)
+        if platform and role.key in ("cto", "developer"):
+            problem = _platform_change_problem(before, role.key)
+            if problem:
+                await self._task_error(p, t, problem)
+                return
         await db.log_event(pid, role.key, "result", result, task_id=t["id"])
         next_status = "review" if role.reviewed_by_qa else "done"
         await db.update_task(t["id"], status=next_status, result=result, errors=0)
@@ -527,6 +533,10 @@ class Orchestrator:
         if platform:
             user += ("\n\nЭто задача по развитию самой платформы. Проверь патч изменений кода: "
                      "полнота, ошибки, совместимость со стилем проекта, безопасность.\n"
+                     "Интерфейс платформы — app/static/index.html. Если задача была про интерфейс, "
+                     "а патч его не меняет (или меняет только докуменацию) — verdict revise. "
+                     "Описывай только то, что видно в патче и коде; не придумывай проверки, "
+                     "которых ты не делал (браузер, FPS, проценты доступности).\n"
                      f"Патч:\n{selfdev.diff_text()[:FILES_LIMIT * 2]}")
         try:
             out = await self._agent(pid, "strong", QA_REVIEW_PROMPT, user,
@@ -577,6 +587,9 @@ class Orchestrator:
             try:
                 changed = selfdev.changed_files()
                 patch = selfdev.diff_text()
+                if patch and not any(c["path"].startswith("app/") for c in changed):
+                    parts.append("⚠️ В коде платформы изменений нет — только документация: "
+                                 "интерфейс не менялся.")
                 if patch:
                     (_project_dir(pid) / "PLATFORM.patch").write_text(patch, encoding="utf-8")
                     await db.save_file(pid, "PLATFORM.patch", patch)
@@ -749,6 +762,31 @@ def _apply_capabilities(tasks: list[dict], caps: dict[str, bool]) -> tuple[list[
     return (kept, skipped) if kept else (tasks, [])
 
 
+def _platform_patch_state() -> tuple:
+    """Слепок изменений в копии кода платформы (для проверки, что работа туда попала)."""
+    try:
+        return tuple((c["path"], c["added"], c["removed"]) for c in selfdev.changed_files())
+    except Exception:
+        return ()
+
+
+def _platform_change_problem(before: tuple, role_key: str) -> str:
+    """Почему задача по платформе не считается выполненной (пустая строка — считается).
+
+    Агент может сделать всю работу инструментом write в папку проекта: отчёт будет
+    бодрый, а патч платформы — пустой, и интерфейс не изменится.
+    """
+    after = _platform_patch_state()
+    if after == before:
+        return ("ни один файл платформы не изменён: работа осталась в папке проекта. "
+                "Интерфейс платформы — app/static/index.html; правь его через code_write "
+                "(инструмент write в патч не попадает).")
+    if role_key == "developer" and not any(p.startswith("app/") for p, _, _ in after):
+        return ("изменения не попали в код платформы (app/): в патч уйдёт только документация, "
+                "а интерфейс не изменится. Правь app/static/index.html через code_write.")
+    return ""
+
+
 def _parallel_start(tasks: list[dict]) -> int:
     """Сколько задач можно начать сразу, не дожидаясь результатов других."""
     return sum(1 for t in tasks if not t["depends_on"])
@@ -836,6 +874,10 @@ def _platform_brief() -> str:
         "Инструменты: code_list — список файлов, code_read — прочитать файл, "
         "code_write — записать файл целиком, code_diff — показать накопленные изменения.\n"
         "Правила: сначала прочитай файл и его соседей, потом меняй целиком, без «остальное без изменений»; "
+        "Интерфейс платформы — один файл app/static/index.html (без сборки и без src/). "
+        "Меняй код платформы ТОЛЬКО через code_write: он пишет в копию репозитория и попадает "
+        "в патч. Инструмент write пишет в папку проекта и в патч НЕ попадает — для задач "
+        "по платформе его не используй.\n"
         f"большие файлы не переписывай одним ответом: один code_write — не больше {config.SELFDEV_PAGE_CHARS} "
         "символов; файл больше — пиши страницами через code_write с mode=\"append\"; "
         "сохраняй стиль, импорты и структуру проекта; не трогай .env, ключи, базу и данные; "
