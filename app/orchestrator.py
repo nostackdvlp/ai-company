@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, db, selfdev, tools
+from . import config, db, safety, selfdev, tools
 from .agents import CEO_PLAN_PROMPT, CEO_REPORT_PROMPT, QA_REVIEW_PROMPT, ROLES, tools_prompt
 from .llm import LLMUnavailable, Router, complete_json, parse_json
 
@@ -500,8 +500,9 @@ async def _task_context(p: dict, t: dict, by_seq: dict) -> str:
                      f"Замечания QA, которые нужно исправить:\n{t['review_notes']}")
     messages = await db.project_messages(p["id"], 10)
     if messages:
-        parts.append("\nУказания владельца, добавленные по ходу работы (соблюдай их):\n" +
-                     "\n".join(f"- {m['content'][:1500]}" for m in messages))
+        block = "\n".join(safety.guard(m["content"], "сообщение владельца", 1500, trusted=True)
+                          for m in messages)
+        parts.append("\nУказания владельца, добавленные по ходу работы:\n" + block)
     if selfdev.is_platform(p["goal"]):
         parts.append(_platform_brief())
     return "\n".join(parts)
@@ -579,7 +580,10 @@ def _files_dump(pid: int) -> str:
             continue
         out.append(chunk)
         used += len(chunk)
-    return "\n".join(out) if out else "(файлов нет)"
+    if not out:
+        return "(файлов нет)"
+    return safety.guard("\n".join(out), "файлы проекта, включая загруженные пользователем",
+                        FILES_LIMIT + 4000)
 
 
 async def _count_events(pid: int, kind: str) -> int:

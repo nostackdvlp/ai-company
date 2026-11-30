@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import actions, config, db, providers, selfdev, storage, tools
+from . import actions, config, db, deploy, providers, safety, selfdev, storage, tools
 from .agents import ROLES
 from .orchestrator import Orchestrator, _list_files, _project_dir
 
@@ -144,9 +144,11 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
             changed = selfdev.changed_files()
             return {"enabled": True, "source": str(selfdev.source_root()),
                     "workdir": str(selfdev.work_dir()), "files": len(selfdev.list_files()),
-                    "changed": changed, "tools": list(selfdev.TOOLS)}
+                    "changed": changed, "tools": list(selfdev.TOOLS),
+                    "deploy": deploy.status()}
         except Exception as e:
-            return {"enabled": False, "reason": f"{type(e).__name__}: {e}"}
+            return {"enabled": False, "reason": f"{type(e).__name__}: {e}",
+                    "deploy": deploy.status()}
 
     @app.post("/api/projects/platform")
     async def create_platform_project(body: GoalIn):
@@ -176,6 +178,16 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
             "activity": [i for i in orchestrator.activity() if i["project_id"] == pid],
         }
 
+    # ---------- автодеплой ----------
+
+    @app.get("/api/deploy")
+    async def deploy_status():
+        return deploy.status()
+
+    @app.post("/api/deploy")
+    async def deploy_start():
+        return deploy.start()
+
     @app.delete("/api/projects/{pid}")
     async def delete_project(pid: int):
         orchestrator.cancel_project_jobs(pid)
@@ -193,7 +205,12 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
         if len(text) > 8000:
             raise ValueError("слишком длинное сообщение (до 8000 символов)")
         await db.log_event(pid, "owner", "message", text)
-        return {"message": "Сообщение добавлено — команда учтёт его в следующих задачах"}
+        hits = safety.scan(text)
+        if hits:
+            await db.log_event(pid, "system", "injection_warning",
+                               "в сообщении владельца: " + ", ".join(hits[:5]))
+        note = " · есть признаки инъекции, текст передан как данные" if hits else ""
+        return {"message": "Сообщение добавлено — команда учтёт его в следующих задачах" + note}
 
     @app.post("/api/projects/{pid}/upload")
     async def upload_file(pid: int, body: UploadIn):
@@ -221,7 +238,12 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
         except UnicodeDecodeError:
             await db.save_file(pid, rel, "base64:" + base64.b64encode(raw).decode("ascii"))
             kind = "файл"
-        return {"message": f"Загружено ({kind}): {rel}", "path": rel}
+        hits = safety.scan(raw.decode("utf-8", errors="ignore"))
+        if hits:
+            await db.log_event(pid, "system", "injection_warning",
+                               f"в файле {rel}: " + ", ".join(hits[:5]))
+        note = " · есть признаки инъекции, файл передан как данные" if hits else ""
+        return {"message": f"Загружено ({kind}): {rel}{note}", "path": rel}
 
     @app.post("/api/projects/{pid}/{action}")
     async def project_action(pid: int, action: str):

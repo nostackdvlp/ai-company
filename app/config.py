@@ -100,6 +100,13 @@ SELFDEV_ENABLED = _bool("SELFDEV_ENABLED", True)
 SELFDEV_SOURCE = _env("SELFDEV_SOURCE")  # откуда копировать код; по умолчанию — папка приложения
 SELFDEV_MAX_FILE_KB = _int("SELFDEV_MAX_FILE_KB", 200)
 
+# Автодеплой на Render (необязательно). Секреты — только в переменных окружения.
+RENDER_DEPLOY_HOOK = _env("RENDER_DEPLOY_HOOK")   # ссылка Deploy Hook
+RENDER_API_KEY = _env("RENDER_API_KEY")           # ключ Render API (списки деплоев, откат)
+RENDER_SERVICE_ID = _env("RENDER_SERVICE_ID")     # srv-… идентификатор сервиса
+DEPLOY_HEALTH_URL = _env("DEPLOY_HEALTH_URL")     # публичный https://…/health
+DEPLOY_TIMEOUT = _int("DEPLOY_TIMEOUT", 900)      # секунд на сборку и запуск
+
 # Сколько задач команда выполняет одновременно (распределяются по разным провайдерам)
 MAX_PARALLEL_TASKS = _int("MAX_PARALLEL_TASKS", 4)
 

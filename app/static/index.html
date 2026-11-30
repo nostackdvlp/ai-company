@@ -161,6 +161,7 @@ textarea{resize:vertical;min-height:70px}
         <h2>Исходный код</h2>
         <div class="muted small" id="pfInfo"></div>
         <div class="section" id="pfChanged"></div>
+        <div class="row" style="margin-top:10px"><button class="btn" id="pfDeployBtn">Выкатить и проверить</button><span class="muted small" id="pfDeploy"></span></div>
         <p class="muted small">Агенты работают с копией кода в рабочей папке: работающий сервис не меняется. В конце проекта собирается файл <b>PLATFORM.patch</b> — примените его командой <code>git apply PLATFORM.patch</code> и перезапустите сервис.</p>
       </div>
       <div class="card section"><h2>Проекты по платформе</h2><div id="pfProjects"></div></div>
@@ -448,6 +449,12 @@ async function loadPlatform(){
   $('#pfInfo').innerHTML = st.enabled
     ? `Копия: <code>${esc(st.workdir)}</code> · файлов: ${st.files} · изменено: ${(st.changed||[]).length}`
     : esc(st.reason || '');
+  const dep = st.deploy || {};
+  const depText = dep.status && dep.status !== 'idle'
+    ? `[${dep.status}] ${dep.message || ''}`
+    : (dep.enabled ? 'автодеплой готов: сборка → /health → откат при ошибке' : 'автодеплой не настроен: ' + (dep.missing || []).join(', '));
+  $('#pfDeploy').textContent = depText;
+  $('#pfDeployBtn').disabled = !dep.enabled || dep.status === 'running';
   const ch = st.changed || [];
   $('#pfChanged').innerHTML = ch.length
     ? `<table class="tbl"><tr><th>Файл</th><th class="num">+</th><th class="num">−</th></tr>${ch.map(c => `<tr><td>${esc(c.path)}</td><td class="num">${c.added}</td><td class="num">${c.removed}</td></tr>`).join('')}</table>`
@@ -459,6 +466,11 @@ async function loadPlatform(){
       <span class="row"><a class="btn sm" onclick="openProject(${p.id})">Открыть</a>${p.status==='done' ? `<a class="btn sm" href="/api/projects/${p.id}/files/PLATFORM.patch?download=1">Патч</a>` : ''}</span>
     </div>`).join('') : '<div class="muted small">Задач по платформе ещё не было</div>';
 }
+$('#pfDeployBtn').onclick = async () => {
+  if (!confirm('Запустить деплой на Render и проверить /health? При неудаче будет откат на предыдущий деплой.')) return;
+  try{ const r = await api('/api/deploy', {method:'POST'}); toast(r.message || 'деплой запущен'); loadPlatform(); }
+  catch(e){ toast(e.message); }
+};
 $('#pfBtn').onclick = async () => {
   const goal = $('#pfGoal').value.trim(); if (!goal) return;
   $('#pfBtn').disabled = true;
