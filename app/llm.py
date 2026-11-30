@@ -25,6 +25,32 @@ log = logging.getLogger("llm")
 
 MAX_GENERATION_SECONDS = 15 * 60  # потолок на один ответ
 
+# Некоторые модели (например gpt-oss на Groq) иногда возвращают «вызов инструмента», даже когда
+# инструментов в запросе нет. Провайдер отвечает 400 «Tool choice is none, but model called a tool».
+# Такой запрос повторяется ещё раз с прямым запретом на вызов функций.
+NO_TOOLS_HINT = ("Инструменты в этом запросе недоступны. Не вызывай функции и не возвращай вызов "
+                 "инструмента — ответь обычным текстовым сообщением: ровно один JSON-объект.")
+
+
+def _tool_call_rejected(text: str) -> bool:
+    low = text.lower()
+    return "called a tool" in low or "tool_use_failed" in low
+
+
+def _too_large(text: str) -> bool:
+    low = text.lower()
+    return "too large" in low or "too_large" in low or "(413)" in low
+
+
+def _with_no_tools_hint(messages: list[dict]) -> list[dict]:
+    """Копия запроса с добавленным в системное сообщение запретом на вызов инструментов."""
+    out = [dict(m) for m in messages]
+    if out and out[0].get("role") == "system":
+        out[0]["content"] = f"{out[0].get('content', '')}\n\n{NO_TOOLS_HINT}"
+    else:
+        out.insert(0, {"role": "system", "content": NO_TOOLS_HINT})
+    return out
+
 
 class LLMUnavailable(Exception):
     def __init__(self, retry_at: float, detail: str = ""):
@@ -189,6 +215,11 @@ class Router:
                 return await self._call(route, messages)
             except _RouteError as e:
                 errors.append(f"{route.key}: {e}")
+                for retry_messages, budget in self._salvage(str(e), messages):
+                    try:
+                        return await self._call(route, retry_messages, max_tokens=budget)
+                    except _RouteError as e2:
+                        errors.append(f"{route.key} (повтор): {e2}")
         soonest = min((r.cooldown_until for r in routes), default=time.time() + 600)
         raise LLMUnavailable(max(soonest, time.time() + 30), "; ".join(errors)[-1500:])
 
@@ -204,6 +235,21 @@ class Router:
     def free_slots(self) -> int:
         """Сколько запросов можно отправить прямо сейчас, не дожидаясь освобождения полос."""
         return sum(max(0, lane.max_concurrent - lane.inflight) for lane in self.lanes.values())
+
+    def _salvage(self, error: str, messages: list[dict]) -> list[tuple]:
+        """Варианты повторного запроса для ошибок, которые лечатся изменением запроса, а не паузой.
+
+        Модель «вызвала» несуществующий инструмент — повторяем с запретом на вызов функций.
+        Запрос не влез в лимит провайдера (413) — повторяем с меньшим лимитом вывода.
+        """
+        retries: list[tuple] = []
+        if _tool_call_rejected(error):
+            retries.append((_with_no_tools_hint(messages), None))
+        if _too_large(error):
+            retries.append((messages, config.LLM_SMALL_MAX_TOKENS))
+        if _tool_call_rejected(error) and _too_large(error):
+            retries.append((_with_no_tools_hint(messages), config.LLM_SMALL_MAX_TOKENS))
+        return retries
 
     def _dispatch_order(self, routes: list[Route], now: float) -> list[Route]:
         """Порядок попыток: сначала наименее занятые полосы, затем занятые.
@@ -230,15 +276,16 @@ class Router:
         route.last_error = error[:300]
         route.failed += 1
 
-    async def _call(self, route: Route, messages: list[dict]) -> str:
+    async def _call(self, route: Route, messages: list[dict], max_tokens: Optional[int] = None) -> str:
         lane = route.lane
         lane.inflight += 1
         try:
-            return await self._do_call(route, messages)
+            return await self._do_call(route, messages, max_tokens)
         finally:
             lane.inflight -= 1
 
-    async def _do_call(self, route: Route, messages: list[dict]) -> str:
+    async def _do_call(self, route: Route, messages: list[dict],
+                       max_tokens: Optional[int] = None) -> str:
         lane = route.lane
         await self._wait_turn(lane)
         client = await self._client()
@@ -247,7 +294,7 @@ class Router:
             headers["X-Title"] = "AI Company"
         payload = {
             "model": route.model, "messages": messages, "temperature": 0.4,
-            "max_tokens": config.LLM_MAX_TOKENS, "stream": True,
+            "max_tokens": max_tokens or config.LLM_MAX_TOKENS, "stream": True,
         }
         parts: list[str] = []
         reasoning: list[str] = []
@@ -344,7 +391,14 @@ class Router:
         elif status == 404:
             self._fail(route, 6 * 3600, f"модель не найдена (404): {body[:150]}")
         elif status in (400, 413, 422):
-            self._fail(route, 30 * 60, f"запрос отклонён ({status}): {body[:150]}")
+            if _tool_call_rejected(body):
+                # не постоянная ошибка маршрута — короткая пауза, повтор делает chat()
+                self._fail(route, 180, f"модель вызвала недоступный инструмент ({status}, tool_use_failed)")
+            elif _too_large(body):
+                # запрос не влез в лимит провайдера — повтор с меньшим лимитом вывода
+                self._fail(route, 120, f"запрос слишком большой ({status}): {body[:150]}")
+            else:
+                self._fail(route, 30 * 60, f"запрос отклонён ({status}): {body[:150]}")
         else:
             self._fail(route, 120, f"ошибка сервера {status}")
         raise _RouteError(route.last_error)

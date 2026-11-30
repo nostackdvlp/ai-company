@@ -79,6 +79,9 @@ WORKSPACE_DIR = _env("WORKSPACE_DIR", "./workspace")
 LLM_MOCK = _bool("LLM_MOCK", False)  # для тестов без ключей
 LLM_TIMEOUT = _int("LLM_TIMEOUT", 300)  # большие ответы бесплатных моделей идут медленно
 LLM_MAX_TOKENS = _int("LLM_MAX_TOKENS", 32000)  # с запасом: модели тратят часть на «размышления»
+# Лимит вывода для повтора, когда провайдер отверг запрос как слишком большой (413):
+# у бесплатных тарифов в лимит входят и сам prompt, и зарезервированный max_tokens.
+LLM_SMALL_MAX_TOKENS = _int("LLM_SMALL_MAX_TOKENS", 4096)
 
 # Защита от бесконечной работы
 MAX_LLM_CALLS_PER_PROJECT = _int("MAX_LLM_CALLS_PER_PROJECT", 200)
