@@ -17,17 +17,18 @@ from __future__ import annotations
 CATALOG: dict[str, dict] = {
     "cerebras": {
         "title": "Cerebras Cloud", "base_url": "https://api.cerebras.ai/v1",
-        "model": "llama3.1-8b", "anonymous": False,
+        "model": "llama3.1-8b", "anonymous": False, "card_required": True,
         "signup_url": "https://cloud.cerebras.ai/",
         "steps": ["Войти через Google/GitHub", "Create API Key", "Прислать ключ в панель"],
-        "note": "бесплатный уровень, карта не нужна; очень быстрый инференс",
+        "note": "при регистрации требует привязку карты — пропускаем",
     },
     "sambanova": {
         "title": "SambaNova Cloud", "base_url": "https://api.sambanova.ai/v1",
         "model": "Meta-Llama-3.3-70B-Instruct", "anonymous": False,
         "signup_url": "https://cloud.sambanova.ai/",
         "steps": ["Зарегистрироваться по почте", "API Keys → Create", "Прислать ключ в панель"],
-        "note": "free tier без карты, лимиты по запросам в день",
+        "note": "проверено: без баланса отдаёт 402 PAYMENT_METHOD_REQUIRED — нужна оплата",
+        "card_required": True,
     },
     "github": {
         "title": "GitHub Models", "base_url": "https://models.github.ai/inference",
@@ -73,8 +74,8 @@ CATALOG: dict[str, dict] = {
     },
     "llm7": {
         "title": "LLM7 (без ключа)", "base_url": "https://api.llm7.io/v1",
-        "model": "gpt-4o-mini", "anonymous": True,
-        "note": "публичный шлюз без регистрации; лимиты и доступность меняются, только для черновиков",
+        "model": "gpt-4o-mini", "anonymous": True, "no_ticket": True,
+        "note": "публичный шлюз; теперь требует ключ — тикет не создаём, нестабилен",
     },
     "kilo": {
         "title": "Kilo AI Gateway", "base_url": "https://ai-gateway.kilo.ai/api/v1",

@@ -38,6 +38,10 @@ CATALOG = {
     # уже подключён, но перестал пускать без ключа
     "legacy": {"title": "Legacy", "base_url": "https://legacy.test/v1",
                "model": "lx", "anonymous": True},
+    # требует карту — тикет создавать не должны
+    "cardwall": {"title": "Card Wall", "base_url": "https://cardwall.test/v1",
+                 "model": "cw", "anonymous": False, "card_required": True,
+                 "signup_url": "https://cardwall.test/"},
 }
 
 CHAT_MODELS: list[str] = []
@@ -55,7 +59,7 @@ def handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
         CHAT_MODELS.append(payload["model"])
         return httpx.Response(200, json={"choices": [{"message": {"content": "pong"}}]})
-    if host == "key.test" or host == "legacy.test":
+    if host == "key.test" or host == "legacy.test" or host == "cardwall.test":
         return httpx.Response(401, json={"error": "missing api key"})
     if host == "broken.test":
         return httpx.Response(200, text="<html>not json</html>",
@@ -97,6 +101,9 @@ async def main() -> None:
     assert "needs_key" in providers.load()["providers"]["legacy"]["note"]
     tickets = await db.open_tasks()
     assert [t["provider"] for t in tickets] == ["keyonly"], tickets
+    assert not any(t["provider"] == "cardwall" for t in tickets), tickets
+    wall = next(r for r in res["results"] if r["name"] == "cardwall")
+    assert "нужна карта" in wall["detail"], wall
     assert tickets[0]["url"] == "https://key.test/keys"
     assert "Создать ключ" in tickets[0]["steps"]
     print("scout: на регистрацию создан тикет с шагами и ссылкой — OK")

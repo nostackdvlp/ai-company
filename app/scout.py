@@ -215,9 +215,13 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
                     changed = True
                     broken.append(name)
                 elif res["state"] == "needs_key" and not keys:
-                    ticket = await _ticket(name, meta)
-                    if ticket:
-                        tickets.append(ticket)
+                    if meta.get("card_required") or meta.get("no_ticket"):
+                        # сервис просит карту — бесплатно им не воспользоваться, не тревожим владельца
+                        results[-1]["detail"] += " · нужна карта, тикет не создан"
+                    else:
+                        ticket = await _ticket(name, meta)
+                        if ticket:
+                            tickets.append(ticket)
         finally:
             if own_client:
                 await client.aclose()
