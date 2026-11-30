@@ -84,7 +84,12 @@ async def probe(client: httpx.AsyncClient, base_url: str, key: str = "",
         return {"state": "dead", "detail": f"HTTP {r.status_code}", "models": [],
                 "latency": 0, "model": ""}
 
-    candidate = model or (models[0] if models else "")
+    # Список моделей провайдера главнее догадки из каталога: имена меняются,
+    # и «gpt-4o-mini» у шлюза может уже не существовать.
+    if model and (not models or model in models):
+        candidate = model
+    else:
+        candidate = models[0] if models else ""
     if not candidate:
         return {"state": "dead", "detail": "нет списка моделей и не задана модель для пробы",
                 "models": models, "latency": 0, "model": ""}
@@ -164,7 +169,7 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
         STATE.update(status="running", message="проверяю провайдеров", started=time.time(),
                      finished=0.0, added=[], tickets=[], results=[])
         reg = providers.load()
-        results, added, tickets = [], [], []
+        results, added, tickets, broken = [], [], [], []
         changed = False
         try:
             items = list(catalog.items())[: max(1, config.SCOUT_MAX_CANDIDATES)]
@@ -180,7 +185,12 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
                     continue
                 keys = [k for k in providers.keys_for(source) if k]
                 key = keys[0] if keys else ""
-                res = await probe(client, base_url, key=key, model=str(source.get("model") or ""))
+                # у уже настроенного провайдера берём модель из его маршрутов, а не из каталога
+                route_models = [spec.split(":", 1)[1] for tier in providers.TIERS
+                                for spec in reg["routes"].get(tier, [])
+                                if str(spec).startswith(name + ":")]
+                model = route_models[0] if existing and route_models else str(source.get("model") or "")
+                res = await probe(client, base_url, key=key, model=model)
                 results.append({"name": name, "title": source.get("title", name),
                                 "state": res["state"], "detail": res["detail"],
                                 "latency": res["latency"]})
@@ -197,6 +207,13 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
                         _add_provider(reg, name, meta, res)
                         added.append(name)
                         changed = True
+                elif res["state"] in ("needs_key", "dead") and existing is not None:
+                    # уже подключённый провайдер перестал отвечать: тикет не нужен,
+                    # но владелец должен это увидеть
+                    existing["note"] = (f"проверка {time.strftime('%d.%m.%Y')}: {res['state']} — "
+                                        f"{res['detail']}")[:240]
+                    changed = True
+                    broken.append(name)
                 elif res["state"] == "needs_key" and not keys:
                     ticket = await _ticket(name, meta)
                     if ticket:
@@ -215,18 +232,21 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
                 except Exception:
                     log.warning("не удалось сверить модели после разведки", exc_info=True)
 
-        message = f"проверено {len(results)}, новых провайдеров {len(added)}, задач {len(tickets)}"
+        message = (f"проверено {len(results)}, новых провайдеров {len(added)}, "
+                   f"задач {len(tickets)}" + (f", сломалось {len(broken)}" if broken else ""))
         STATE.update(status="idle", message=message, finished=time.time(),
-                     added=added, tickets=tickets, results=results)
+                     added=added, tickets=tickets, broken=broken, results=results)
 
-    if added or tickets:
+    if added or tickets or broken:
         try:
             lines = []
             if added:
                 lines.append("🔌 Подключены без ключа: " + ", ".join(added))
+            if broken:
+                lines.append("⚠️ Перестали отвечать: " + ", ".join(broken))
             lines += [f"📝 Нужен ключ: {t['title']} — {t.get('url') or 'в панели'}" for t in tickets]
             await db.notify("\n".join(lines))
         except Exception:
             log.warning("не удалось отправить уведомление разведки", exc_info=True)
     return {"status": "idle", "message": message, "added": added, "tickets": tickets,
-            "results": results}
+            "broken": broken, "results": results}

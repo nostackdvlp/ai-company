@@ -621,8 +621,10 @@ def _tool_arg(action: str, obj: dict) -> str:
         return str(obj.get("query") or "")[:150]
     if action == "fetch":
         return str(obj.get("url") or "")[:200]
-    if action == "write":
+    if action in ("write", "code_read", "code_write"):
         return str(obj.get("path") or "")[:150]
+    if action == "code_diff":
+        return "патч изменений"
     if action == "run":
         return str(obj.get("command") or "фрагмент кода")[:150]
     return ""

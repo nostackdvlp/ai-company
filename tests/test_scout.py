@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import shutil
 import sys
@@ -31,7 +32,15 @@ CATALOG = {
                 "steps": ["Открыть страницу ключей", "Создать ключ", "Прислать в панель"]},
     "broken": {"title": "Broken", "base_url": "https://broken.test/v1",
                "model": "b1", "anonymous": True},
+    # модель в каталоге устарела — должна взяться из /models
+    "renamed": {"title": "Renamed", "base_url": "https://renamed.test/v1",
+                "model": "old-name", "anonymous": True},
+    # уже подключён, но перестал пускать без ключа
+    "legacy": {"title": "Legacy", "base_url": "https://legacy.test/v1",
+               "model": "lx", "anonymous": True},
 }
+
+CHAT_MODELS: list[str] = []
 
 
 def handler(request: httpx.Request) -> httpx.Response:
@@ -40,7 +49,13 @@ def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"data": [{"id": "m1"}, {"id": "m2"}]})
     if host == "anon.test" and path.endswith("/chat/completions"):
         return httpx.Response(200, json={"choices": [{"message": {"content": "pong"}}]})
-    if host == "key.test":
+    if host == "renamed.test" and path.endswith("/models"):
+        return httpx.Response(200, json={"data": [{"id": "new-name"}]})
+    if host == "renamed.test" and path.endswith("/chat/completions"):
+        payload = json.loads(request.content)
+        CHAT_MODELS.append(payload["model"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "pong"}}]})
+    if host == "key.test" or host == "legacy.test":
         return httpx.Response(401, json={"error": "missing api key"})
     if host == "broken.test":
         return httpx.Response(200, text="<html>not json</html>",
@@ -59,9 +74,18 @@ async def main() -> None:
     assert dead["state"] == "dead", dead
     print("scout: классификация ответов (нужен ключ / мусор) — OK")
 
+    reg0 = providers.load()
+    reg0["providers"]["legacy"] = {"title": "Legacy", "base_url": "https://legacy.test/v1",
+                                    "key_env": "LEGACY_API_KEY", "anonymous": True,
+                                    "min_interval": 2, "max_concurrent": 1, "enabled": True,
+                                    "note": ""}
+    providers.save(reg0)
+
     async with httpx.AsyncClient(transport=transport) as client:
         res = await scout.run_once(router=None, client=client, catalog=CATALOG)
-    assert res["added"] == ["anonfree"], res
+    assert set(res["added"]) == {"anonfree", "renamed"}, res
+    assert CHAT_MODELS == ["new-name"], f"модель должна браться из /models: {CHAT_MODELS}"
+    assert "legacy" in res["broken"], res
     reg = providers.load()
     added = reg["providers"]["anonfree"]
     assert added["anonymous"] is True and added["enabled"] is True, added
@@ -70,6 +94,7 @@ async def main() -> None:
     assert "anonfree:m2" in reg["routes"]["code"], reg["routes"]["code"]
     print("scout: анонимный провайдер подключён и добавлен в маршруты — OK")
 
+    assert "needs_key" in providers.load()["providers"]["legacy"]["note"]
     tickets = await db.open_tasks()
     assert [t["provider"] for t in tickets] == ["keyonly"], tickets
     assert tickets[0]["url"] == "https://key.test/keys"
