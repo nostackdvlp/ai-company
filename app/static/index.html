@@ -15,7 +15,7 @@
 @media (prefers-color-scheme: dark){:root{
   --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --text:#e7e9ee; --muted:#9aa1ad; --line:#2a2f3a;
   --accent:#8b8cf8; --accent-soft:#25264a; --ok:#4ade80; --ok-soft:#14301f; --warn:#fbbf24; --warn-soft:#352a12;
-  --bad:#f87171; --bad-soft:#3a1717; --info:#38bdf8; --info-soft:#102c3a; --shadow:none;
+  --bad:#f87171; --bad-soft:#3a1717; --info:#38bdf8; --info-soft:#102c3a; --shadow:0 4px 12px rgba(0,0,0,0.3);
 }}
 *{box-sizing:border-box}
 body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
@@ -36,7 +36,8 @@ main{padding:22px 26px;min-width:0}
 h1{font-size:20px;margin:0 0 16px}
 h2{font-size:15px;margin:0 0 10px}
 h3{font-size:14px;margin:0 0 6px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:var(--shadow);transition:transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1)}
+.card:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,0,0,0.12)}
 .grid2{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .between{justify-content:space-between}
@@ -47,7 +48,7 @@ h3{font-size:14px;margin:0 0 6px}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.primary:hover{filter:brightness(1.08)}
 .btn.ok{background:var(--ok);border-color:var(--ok);color:#fff}
-.btn.danger{color:var(--bad)}
+.btn.danger{color:var(--bad);background:var(--panel);border:1px solid var(--bad);border-radius:8px;padding:6px 12px}
 .btn.sm{padding:3px 8px;font-size:12px}
 .btn:disabled{opacity:.5;cursor:default}
 textarea,input[type=text],input[type=number],input[type=password],select{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 10px}
@@ -125,14 +126,14 @@ textarea{resize:vertical;min-height:70px}
     <section id="tab-projects">
       <div class="newgoal">
         <div style="flex:1">
-          <h2>Новая цель для команды</h2>
-          <textarea id="goal" placeholder="Например: подготовь анализ рынка онлайн-школ английского и MVP лендинга с текстами"></textarea>
+          <h2>С возвращением! Рады снова видеть вас за работой. Давайте создадим что-то потрясающее?</h2>
+          <textarea id="goal" placeholder="Например: подготовь анализ рынка и MVP лендинга — мы разберёмся с остальным"></textarea>
         </div>
-        <button class="btn primary" id="goalBtn">Поставить задачу</button>
+        <button class="btn primary" id="goalBtn" aria-label="Запустить задачу">🚀 Запустить задачу</button>
       </div>
       <div class="grid2">
         <div class="card"><div class="row between"><h2>Проекты</h2><span class="muted small" id="pcount"></span></div><div class="plist" id="plist"></div></div>
-        <div id="detail"><div class="card empty">Выберите проект слева или поставьте новую цель</div></div>
+        <div id="detail"><div class="card empty">Здесь пока тихо... Ваши ИИ-сотрудники ещё отдыхают. Давайте добавим первого агента в команду?</div></div>
       </div>
     </section>
 
@@ -198,10 +199,14 @@ textarea{resize:vertical;min-height:70px}
 <div class="toast" id="toast"></div>
 
 <script>
-const S = {tab:'projects', pid:null, overview:null, providers:null, routesDraft:null, routesDirty:false, open:new Set()};
+const S = {tab:'projects', pid:null, overview:null, providers:null, routesDraft:null, routesDirty:false, open:new Set()};const UI_TEXTS = {tone_of_voice: {brand_character: "Заботливый цифровой партнер", style_rules: ["Используйте теплые приветствия", "В случае ошибок предлагайте понятный выход", "Превращайте пустые экраны в приглашение к действию"]}, interface_texts: {greetings: {welcome_back: "С возвращением! Рады снова видеть вас за работой. Давайте создадим что-то потрясающее?", first_time: "Добро пожаловать в вашу виртуальную компанию! Мы настроили всё самое необходимое."}, empty_states: {no_agents: "Здесь пока тихо... Ваши ИИ-сотрудники ещё отдыхают. Давайте добавим первого агента в команду?", no_tasks: "Пока нет ни одной задачи. Самое время поставить первую цель для нашей команды!", no_logs: "Журнал событий пуст. Как только агенты начнут работу, здесь появится вся полезная информация."}, errors: {network_error: "Упс! Кажется, интернет-соединение решило сделать перерыв. Проверьте сеть, а мы подождём.", unknown_error: "Что-то пошло не так на нашей стороне. Не переживайте, мы уже во всём разбираемся! Попробуйте обновить страницу.", invalid_input: "Хм, в этих данных закралась небольшая ошибка. Давайте проверим ещё раз."}, actions: {create_agent: "✨ Создать агента", save_changes: "💾 Сохранить изменения", run_task: "🚀 Запустить задачу", retry: "🔄 Попробовать снова"}, loading: {thinking: "Нейросети думают над лучшим решением... Пожалуйста, минутку внимания ☕", deploying: "Собираем всё воедино и настраиваем систему..."}}}
 const STATUS = {planning:'CEO планирует', awaiting_approval:'ждёт решения', running:'в работе', done:'готово',
   failed:'остановлен', cancelled:'отменён', rejected:'отклонён', pending:'в очереди', review:'проверка QA',
   ok:'готова', busy:'занята', cooldown:'пауза'};
+
+function getUiText(category, key, fallback) {
+  return (UI_TEXTS.interface_texts && UI_TEXTS.interface_texts[category] && UI_TEXTS.interface_texts[category][key]) || fallback;
+}
 const TIER = {strong:'Сильные (CEO, CTO, QA)', code:'Код (разработчик)', fast:'Быстрые (аналитик, маркетолог)'};
 
 const $ = s => document.querySelector(s);
@@ -261,7 +266,7 @@ async function loadProjects(){
     <div class="pitem ${p.id===S.pid?'active':''}" onclick="selectProject(${p.id})">
       <div class="t">#${p.id} ${esc(p.title || p.goal)}</div>
       <div class="row between small muted">${badge(p.status)}<span>${ago(p.updated_at)}</span></div>
-    </div>`).join('') : '<div class="muted small">Пока пусто</div>';
+    </div>`).join('') : '<div class="muted small">Пока нет ни одной задачи. Самое время поставить первую цель для нашей команды!</div>';
   if (!S.pid && list.length) selectProject(list[0].id, true);
 }
 function selectProject(id, silent){ S.pid = id; S.open.clear(); if(!silent) loadProjects(); loadDetail(); }
@@ -298,8 +303,8 @@ async function loadDetail(){
     ${p.final_report ? `<div class="card section"><h2>Итоговый отчёт</h2><div class="md">${md(p.final_report)}</div></div>` : ''}
     ${tasks.length ? `<div class="card section"><h2>Задачи</h2>${tasks.map(taskHtml).join('')}</div>` : ''}
     <div class="grid2 section" style="grid-template-columns:1fr 1fr">
-      <div class="card"><div class="row between"><h2>Файлы</h2><button class="btn sm" onclick="pickFile()">Прикрепить</button></div><input type="file" id="fileInput" style="display:none" onchange="uploadFile(this)">${d.files.length ? `<div class="files">${d.files.map(f => `<a onclick="viewFile('${esc(f).replace(/'/g,"\\'")}')">📄 ${esc(f)}</a>`).join('')}</div>` : '<div class="muted small">Файлов пока нет</div>'}</div>
-      <div class="card"><h2>Журнал</h2><div class="events">${d.events.map(e => `<div><span class="muted small">${new Date(e.created_at*1000).toLocaleTimeString('ru')}</span> <b>${esc(e.actor)}</b> · ${esc(e.kind)}<br><span class="small">${esc(String(e.content||'').slice(0,220))}</span></div>`).join('')}</div></div>
+      <div class="card"><div class="row between"><h2>Файлы</h2><button class="btn sm" onclick="pickFile()">Прикрепить</button></div><input type="file" id="fileInput" style="display:none" onchange="uploadFile(this)">${d.files.length ? `<div class="files">${d.files.map(f => `<a onclick="viewFile('${esc(f).replace(/'/g,"\\'")}')">📄 ${esc(f)}</a>`).join('')}</div>` : '<div class="muted small">Здесь пока пусто. Давай добавим первую задачу?</div>'}</div>
+      <div class="card"><h2>Журнал</h2><div class="events">${d.events.length ? d.events.map(e => `<div><span class="muted small">${new Date(e.created_at*1000).toLocaleTimeString('ru')}</span> <b>${esc(e.actor)}</b> · ${esc(e.kind)}<br><span class="small">${esc(String(e.content||'').slice(0,220))}</span></div>`).join('') : '<div class="muted small">Журнал событий пуст. Как только агенты начнут работу, здесь появится вся полезная информация.</div>'}</div></div>
     </div>`;
   const mt = $('#msgText'); if (mt && draft) mt.value = draft;
 }
