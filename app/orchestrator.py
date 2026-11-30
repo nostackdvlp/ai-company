@@ -313,9 +313,13 @@ class Orchestrator:
             tasks, skipped = _apply_capabilities(tasks, caps)
             if skipped:
                 await _report_skipped(pid, skipped)
-            depth = _chain_depth(tasks)
-            if depth > config.PLAN_MAX_CHAIN and len(tasks) > 2:
-                new_tasks, new_plan = await self._replan(pid, p, tasks, depth, caps)
+            depth, start_now = _chain_depth(tasks), _parallel_start(tasks)
+            # План хорош только тогда, когда часть задач может начаться сразу: цепочка,
+            # где каждая задача ждёт предыдущую, оставляет свободные полосы без работы.
+            if len(tasks) > 2 and (depth > config.PLAN_MAX_CHAIN or start_now < 2):
+                why = (f"цепочка из {depth} шагов подряд" if depth > config.PLAN_MAX_CHAIN
+                       else "все задачи ждут друг друга — одновременно работает только одна")
+                new_tasks, new_plan = await self._replan(pid, p, tasks, depth, caps, why)
                 if new_plan is not None:
                     tasks, plan = new_tasks, new_plan
         except ValueError as e:
@@ -349,7 +353,7 @@ class Orchestrator:
             await db.notify(text + "\n\n▶️ Приступаем.", project_id=pid)
 
     async def _replan(self, pid: int, p: dict, tasks: list[dict], depth: int,
-                      caps: dict[str, bool]) -> tuple[list[dict], Optional[dict]]:
+                      caps: dict[str, bool], why: str) -> tuple[list[dict], Optional[dict]]:
         """Просит CEO перестроить план, если он получился длинной цепочкой.
 
         Один дополнительный запрос (10–20 с) экономит минуты простоя: пока цепочка не
@@ -358,8 +362,8 @@ class Orchestrator:
         prev = "\n".join(f"{t['id']}. {t['title']} — {ROLES[t['assignee']].label}, "
                          f"после: {t['depends_on'] or '—'}" for t in tasks)
         user = (f"Цель владельца:\n{p['goal']}\n\n"
-                f"Твой прошлый план — последовательная цепочка длиной {depth} шагов, хотя команда "
-                f"умеет выполнять до {config.MAX_PARALLEL_TASKS} задач одновременно:\n{prev}\n\n"
+                f"Твой прошлый план не годится: {why}, хотя команда умеет выполнять до "
+                f"{config.MAX_PARALLEL_TASKS} задач одновременно:\n{prev}\n\n"
                 "Перестрой план: зависимости оставь только там, где задача действительно берёт "
                 f"результат предыдущей; сделай не больше {config.PLAN_MAX_CHAIN} шагов подряд и "
                 "несколько независимых веток, которые начнутся сразу. Задач не больше, чем было, "
@@ -742,6 +746,11 @@ def _apply_capabilities(tasks: list[dict], caps: dict[str, bool]) -> tuple[list[
                     deps.append(r)
         kept.append({**t, "depends_on": deps})
     return (kept, skipped) if kept else (tasks, [])
+
+
+def _parallel_start(tasks: list[dict]) -> int:
+    """Сколько задач можно начать сразу, не дожидаясь результатов других."""
+    return sum(1 for t in tasks if not t["depends_on"])
 
 
 def _chain_depth(tasks: list[dict]) -> int:

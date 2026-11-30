@@ -45,6 +45,14 @@ def test_chain_depth() -> None:
     assert _chain_depth([task(1, "a"), task(2, "b"), task(3, "c", [1])]) == 2
 
 
+def test_parallel_start() -> None:
+    """Полностью последовательный план не может тянуть всю работу одной задачей."""
+    from app.orchestrator import _parallel_start
+    chain = [task(1, "a"), task(2, "b", [1]), task(3, "c", [2]), task(4, "d", [3])]
+    assert _parallel_start(chain) == 1
+    assert _parallel_start(PLAN) == 2
+
+
 def test_capabilities_strip() -> None:
     from app.orchestrator import _apply_capabilities, _chain_depth
     kept, skipped = _apply_capabilities(PLAN, CAPS)
@@ -176,6 +184,7 @@ def test_chat_falls_back_on_error() -> None:
 
 def main() -> None:
     test_chain_depth()
+    test_parallel_start()
     test_capabilities_strip()
     test_human_task_by_title_only()
     test_requirements_task_survives()
