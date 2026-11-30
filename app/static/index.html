@@ -32,24 +32,27 @@ nav button.active{background:var(--accent-soft);color:var(--accent);font-weight:
 .side-stats{display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--muted);margin-top:auto}
 .side-stats b{color:var(--text);font-variant-numeric:tabular-nums}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px}
-main{padding:22px 26px;min-width:0}
+main{padding:24px;max-width:800px;min-width:0}
 h1{font-size:20px;margin:0 0 16px}
 h2{font-size:15px;margin:0 0 10px}
 h3{font-size:14px;margin:0 0 6px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:var(--shadow);transition:transform 0.2s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.2s cubic-bezier(0.4, 0, 0.2, 1)}
-.card:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,0,0,0.12)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:var(--shadow);transition:background-color 0.2s ease, box-shadow 0.2s ease}
+.card:hover{background-color:var(--panel2);box-shadow:0 2px 8px rgba(0,0,0,.08)}
 .grid2{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .between{justify-content:space-between}
 .muted{color:var(--muted)}
 .small{font-size:12px}
-.btn{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;height:40px;padding:0 12px;border:1px solid var(--line);background:var(--panel);border-radius:4px;font-weight:600;font-size:14px;line-height:1.5;cursor:pointer;transition:background-color 0.2s ease, box-shadow 0.2s ease}
 .btn:hover{background:var(--panel2)}
+.btn:focus{outline:2px solid var(--accent);outline-offset:2px}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-.btn.primary:hover{filter:brightness(1.08)}
+.btn.primary:hover{background:#4338ca}
 .btn.ok{background:var(--ok);border-color:var(--ok);color:#fff}
-.btn.danger{color:var(--bad);background:var(--panel);border:1px solid var(--bad);border-radius:8px;padding:6px 12px}
-.btn.sm{padding:3px 8px;font-size:12px}
+.btn.ok:hover{filter:brightness(1.08)}
+.btn.danger{color:var(--bad);background:var(--panel);border:1px solid var(--bad);border-radius:4px;padding:0 12px;height:40px}
+.btn.danger:hover{background:var(--bad-soft)}
+.btn.sm{height:30px;padding:0 8px;font-size:12px}
 .btn:disabled{opacity:.5;cursor:default}
 textarea,input[type=text],input[type=number],input[type=password],select{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 10px}
 textarea{resize:vertical;min-height:70px}

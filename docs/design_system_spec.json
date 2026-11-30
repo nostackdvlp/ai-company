@@ -1,0 +1,51 @@
+{
+  "version": "1.0.0",
+  "typography": {
+    "fontFamily": "Inter, sans-serif",
+    "scale": {
+      "h1": "32px",
+      "h2": "28px",
+      "h3": "24px",
+      "h4": "20px",
+      "h5": "18px",
+      "h6": "16px",
+      "body": "14px",
+      "button": "14px"
+    },
+    "lineHeight": {
+      "body": "1.5",
+      "heading": "1.4"
+    }
+  },
+  "spacing": {
+    "baseUnit": 8,
+    "gridColumns": 12,
+    "gridGap": 16,
+    "containerPadding": 24,
+    "blockPadding": 16,
+    "blockMarginBottom": 32
+  },
+  "buttons": {
+    "borderRadius": "4px",
+    "height": "40px",
+    "paddingHorizontal": "12px",
+    "paddingVertical": "8px",
+    "fontSize": "14px",
+    "fontWeight": "600",
+    "transition": "background-color 0.2s ease",
+    "focusOutline": "2px solid var(--primary)"
+  },
+  "hoverEffects": {
+    "duration": "0.2s",
+    "transform": "none",
+    "shadows": "static"
+  },
+  "colors": {
+    "primary": "#0066CC",
+    "secondary": "#FFCC00",
+    "backgroundLight": "#FFFFFF",
+    "backgroundGray": "#F5F5F5",
+    "textDark": "#333333",
+    "textLight": "#FFFFFF"
+  }
+}
