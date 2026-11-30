@@ -415,7 +415,9 @@ class Orchestrator:
         saved = await _save_files(pid, out.get("files"))
         if saved:
             result += "\n\nФайлы: " + ", ".join(saved)
-        if platform and role.key in ("cto", "developer"):
+        # Аналитику и CTO менять код не обязательно: их результат — текст архитектуры.
+        # Разработчик же обязан внести изменение именно в код платформы.
+        if platform and role.key == "developer":
             problem = _platform_change_problem(before, role.key)
             if problem:
                 await self._task_error(p, t, problem)
@@ -781,7 +783,7 @@ def _platform_change_problem(before: tuple, role_key: str) -> str:
         return ("ни один файл платформы не изменён: работа осталась в папке проекта. "
                 "Интерфейс платформы — app/static/index.html; правь его через code_write "
                 "(инструмент write в патч не попадает).")
-    if role_key == "developer" and not any(p.startswith("app/") for p, _, _ in after):
+    if not any(p.startswith("app/") for p, _, _ in after):
         return ("изменения не попали в код платформы (app/): в патч уйдёт только документация, "
                 "а интерфейс не изменится. Правь app/static/index.html через code_write.")
     return ""
