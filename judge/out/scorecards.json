@@ -1,0 +1,342 @@
+{
+  "cards": [
+    {
+      "model": "cloudflare:@cf/openai/gpt-oss-120b",
+      "provider": "cloudflare",
+      "answered": 100,
+      "no_answer": 0,
+      "passed": 90,
+      "wrong": 10,
+      "accuracy": 0.9,
+      "end_to_end": 0.9,
+      "p50": 5.3,
+      "p95": 23.9,
+      "per_category": {
+        "plan": [
+          10,
+          10,
+          10
+        ],
+        "extract": [
+          30,
+          30,
+          30
+        ],
+        "route": [
+          18,
+          20,
+          20
+        ],
+        "qa": [
+          13,
+          15,
+          15
+        ],
+        "code": [
+          10,
+          15,
+          15
+        ],
+        "math": [
+          9,
+          10,
+          10
+        ]
+      },
+      "tok_in": 18171,
+      "tok_out": 16597,
+      "notional_usd": 0.0127
+    },
+    {
+      "model": "cloudflare:@cf/qwen/qwen2.5-coder-32b-instruct",
+      "provider": "cloudflare",
+      "answered": 40,
+      "no_answer": 19,
+      "passed": 15,
+      "wrong": 25,
+      "accuracy": 0.375,
+      "end_to_end": 0.15,
+      "p50": 46.5,
+      "p95": 101.2,
+      "per_category": {
+        "plan": [
+          5,
+          7,
+          10
+        ],
+        "extract": [
+          0,
+          6,
+          30
+        ],
+        "route": [
+          6,
+          7,
+          20
+        ],
+        "qa": [
+          3,
+          5,
+          15
+        ],
+        "code": [
+          1,
+          7,
+          15
+        ],
+        "math": [
+          0,
+          8,
+          10
+        ]
+      },
+      "tok_in": 7018,
+      "tok_out": 5055,
+      "notional_usd": 0.0041
+    },
+    {
+      "model": "groq:openai/gpt-oss-120b",
+      "provider": "groq",
+      "answered": 11,
+      "no_answer": 89,
+      "passed": 10,
+      "wrong": 1,
+      "accuracy": 0.9090909090909091,
+      "end_to_end": 0.1,
+      "p50": 2.6,
+      "p95": 27.7,
+      "per_category": {
+        "plan": [
+          2,
+          2,
+          10
+        ],
+        "extract": [
+          2,
+          2,
+          30
+        ],
+        "route": [
+          0,
+          0,
+          20
+        ],
+        "qa": [
+          0,
+          0,
+          15
+        ],
+        "code": [
+          1,
+          2,
+          15
+        ],
+        "math": [
+          5,
+          5,
+          10
+        ]
+      },
+      "tok_in": 1277,
+      "tok_out": 2035,
+      "notional_usd": 0.0014
+    },
+    {
+      "model": "nvidia:minimaxai/minimax-m3.1-flash",
+      "provider": "nvidia",
+      "answered": 15,
+      "no_answer": 3,
+      "passed": 13,
+      "wrong": 2,
+      "accuracy": 0.8666666666666667,
+      "end_to_end": 0.13,
+      "p50": 20.2,
+      "p95": 80.2,
+      "per_category": {
+        "plan": [
+          1,
+          2,
+          10
+        ],
+        "extract": [
+          3,
+          3,
+          30
+        ],
+        "route": [
+          3,
+          3,
+          20
+        ],
+        "qa": [
+          3,
+          3,
+          15
+        ],
+        "code": [
+          0,
+          1,
+          15
+        ],
+        "math": [
+          3,
+          3,
+          10
+        ]
+      },
+      "tok_in": 2768,
+      "tok_out": 2599,
+      "notional_usd": 0.002
+    },
+    {
+      "model": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+      "provider": "nvidia",
+      "answered": 99,
+      "no_answer": 1,
+      "passed": 87,
+      "wrong": 12,
+      "accuracy": 0.8787878787878788,
+      "end_to_end": 0.87,
+      "p50": 9.7,
+      "p95": 71.2,
+      "per_category": {
+        "plan": [
+          10,
+          10,
+          10
+        ],
+        "extract": [
+          29,
+          30,
+          30
+        ],
+        "route": [
+          17,
+          20,
+          20
+        ],
+        "qa": [
+          13,
+          14,
+          15
+        ],
+        "code": [
+          9,
+          15,
+          15
+        ],
+        "math": [
+          9,
+          10,
+          10
+        ]
+      },
+      "tok_in": 17956,
+      "tok_out": 13806,
+      "notional_usd": 0.011
+    },
+    {
+      "model": "nvidia:z-ai/glm-5.3-flash",
+      "provider": "nvidia",
+      "answered": 16,
+      "no_answer": 1,
+      "passed": 16,
+      "wrong": 0,
+      "accuracy": 1.0,
+      "end_to_end": 0.16,
+      "p50": 84.2,
+      "p95": 147.5,
+      "per_category": {
+        "plan": [
+          3,
+          3,
+          10
+        ],
+        "extract": [
+          3,
+          3,
+          30
+        ],
+        "route": [
+          3,
+          3,
+          20
+        ],
+        "qa": [
+          3,
+          3,
+          15
+        ],
+        "code": [
+          1,
+          1,
+          15
+        ],
+        "math": [
+          3,
+          3,
+          10
+        ]
+      },
+      "tok_in": 2997,
+      "tok_out": 3970,
+      "notional_usd": 0.0028
+    },
+    {
+      "model": "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free",
+      "provider": "openrouter",
+      "answered": 47,
+      "no_answer": 53,
+      "passed": 41,
+      "wrong": 6,
+      "accuracy": 0.8723404255319149,
+      "end_to_end": 0.41,
+      "p50": 9.7,
+      "p95": 23.9,
+      "per_category": {
+        "plan": [
+          8,
+          8,
+          10
+        ],
+        "extract": [
+          7,
+          8,
+          30
+        ],
+        "route": [
+          7,
+          8,
+          20
+        ],
+        "qa": [
+          6,
+          7,
+          15
+        ],
+        "code": [
+          5,
+          8,
+          15
+        ],
+        "math": [
+          8,
+          8,
+          10
+        ]
+      },
+      "tok_in": 8327,
+      "tok_out": 8590,
+      "notional_usd": 0.0064
+    }
+  ],
+  "tiers": {
+    "strong": "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
+    "code": "cloudflare:@cf/openai/gpt-oss-120b",
+    "fast": "cloudflare:@cf/openai/gpt-oss-120b"
+  },
+  "eligible": [
+    "cloudflare:@cf/openai/gpt-oss-120b",
+    "nvidia:nvidia/nemotron-3-ultra-550b-a55b"
+  ]
+}

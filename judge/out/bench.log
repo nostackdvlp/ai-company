@@ -1,0 +1,5 @@
+nvidia:nvidia/nemotron-3-ultra-550b-a55b                route-01     8.4s FAIL не JSON
+nvidia:nvidia/nemotron-3-ultra-550b-a55b                code-01     29.5s FAIL SyntaxError: invalid syntax
+nvidia:nvidia/nemotron-3-ultra-550b-a55b                plan-01     34.8s ok  план из 6 задач
+nvidia:mistralai/mistral-large-4-1t-a52b                route-01    15.0s ERR _RouteError ответ не уместился: модель потратила лимит на размышления
+nvidia:mistralai/mistral-large-4-1t-a52b                code-01    101.1s ERR _RouteError ответ не уместился: модель потратила лимит на размышления
