@@ -18,7 +18,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import actions, config, db, deploy, gitpr, providers, safety, scout, selfdev, storage, tools
+from . import (actions, config, db, deploy, gitpr, providers, safety, scout, selfcommit,
+               selfdev, storage, tools)
 from .agents import ROLES
 from .orchestrator import Orchestrator, _list_files, _project_dir
 
@@ -147,10 +148,24 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
             return {"enabled": True, "source": str(selfdev.source_root()),
                     "workdir": str(selfdev.work_dir()), "files": len(selfdev.list_files()),
                     "changed": changed, "tools": list(selfdev.TOOLS),
-                    "deploy": deploy.status(), "github": gitpr.status()}
+                    "deploy": deploy.status(), "github": gitpr.status(),
+                    "commit": selfcommit.status()}
         except Exception as e:
             return {"enabled": False, "reason": f"{type(e).__name__}: {e}",
-                    "deploy": deploy.status(), "github": gitpr.status()}
+                    "deploy": deploy.status(), "github": gitpr.status(),
+                    "commit": selfcommit.status()}
+
+    @app.post("/api/projects/{pid}/commit")
+    async def platform_commit(pid: int):
+        """Коммит изменений платформы, сделанных в проекте (вручную или автоматически)."""
+        p = await db.get_project(pid)
+        if not p or not selfdev.is_platform(p["goal"]):
+            raise ValueError("коммит доступен только для проекта по платформе")
+        res = await selfcommit.commit_project(pid, p.get("title") or "")
+        if res.get("status") == "committed":
+            await db.log_event(pid, "system", "platform_commit",
+                               f"{res.get('commit')} → {res.get('branch') or 'локально'}")
+        return res
 
     @app.post("/api/projects/platform")
     async def create_platform_project(body: GoalIn):

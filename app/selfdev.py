@@ -275,6 +275,23 @@ def changed_files() -> list[dict]:
     return out
 
 
+def changed_content() -> tuple[dict[str, str], list[str]]:
+    """Содержимое изменённых (и список удалённых) файлов копии — для коммита."""
+    ensure_copy()
+    old_all, new_all = _all(orig_dir()), _all(work_dir())
+    files: dict[str, str] = {}
+    deleted: list[str] = []
+    for rel in sorted(set(old_all) | set(new_all)):
+        old, new = _text(old_all.get(rel)), _text(new_all.get(rel))
+        if old == new:
+            continue
+        if rel not in new_all:
+            deleted.append(rel)
+        else:
+            files[rel] = new
+    return files, deleted
+
+
 def diff_text(limit: int = 40_000) -> str:
     ensure_copy()
     old_all, new_all = _all(orig_dir()), _all(work_dir())

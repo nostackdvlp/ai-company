@@ -132,6 +132,15 @@ GITHUB_TOKEN = _env("GITHUB_TOKEN")
 GITHUB_REPO = _env("GITHUB_REPO")                  # owner/name
 GITHUB_BASE_BRANCH = _env("GITHUB_BASE_BRANCH", "main") or "main"
 
+# Само-коммит изменений платформы: после проекта по платформе команда сама фиксирует
+# свои правки в git — локально (если рядом есть чекаут) или через GitHub API.
+AUTO_COMMIT_PLATFORM = _bool("AUTO_COMMIT_PLATFORM", True)
+GIT_REPO_DIR = _env("GIT_REPO_DIR")  # чекаут репозитория; по умолчанию — папка приложения
+# Пусто — коммит в ветку ai/auto/<номер>; main — сразу в основную (на Render это деплой).
+GITHUB_COMMIT_BRANCH = _env("GITHUB_COMMIT_BRANCH", "") or ""
+COMMIT_AUTHOR_NAME = _env("COMMIT_AUTHOR_NAME", "AI-компания") or "AI-компания"
+COMMIT_AUTHOR_EMAIL = _env("COMMIT_AUTHOR_EMAIL", "ai-company@localhost") or "ai-company@localhost"
+
 # Фоновый разведчик бесплатных провайдеров
 SCOUT_ENABLED = _bool("SCOUT_ENABLED", True)
 SCOUT_INTERVAL = _int("SCOUT_INTERVAL", 6 * 3600)   # как часто проверять каталог

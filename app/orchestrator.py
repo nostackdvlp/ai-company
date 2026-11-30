@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from . import config, db, deploy, gitpr, safety, scout, selfdev, tools
+from . import config, db, deploy, gitpr, safety, scout, selfcommit, selfdev, tools
 from .agents import (CEO_PLAN_PROMPT, CEO_REPORT_PROMPT, DECOMPOSE_PROMPT, MERGE_PROMPT,
                      QA_REVIEW_PROMPT, ROLES, tools_prompt)
 from .llm import LLMUnavailable, Router, complete_json, parse_json
@@ -602,6 +602,19 @@ class Orchestrator:
                         f"- {c['path']} (+{c['added']}/-{c['removed']})" for c in changed))
                     parts.append("Патч сохранён в файле PLATFORM.patch проекта: применить командой "
                                  "`git apply PLATFORM.patch` и перезапустить сервис.")
+                    if config.AUTO_COMMIT_PLATFORM:
+                        try:
+                            res = await selfcommit.commit_project(pid, p.get("title") or "")
+                            if res.get("status") == "committed":
+                                where = res.get("branch") or "локальный репозиторий"
+                                parts.append(f"Изменения закоммичены командой: {res['commit']} ({where}).")
+                                await db.log_event(pid, "system", "platform_commit",
+                                                   f"{res.get('commit')} → {where}")
+                            else:
+                                parts.append(f"Коммит не сделан: {res.get('message', 'неизвестная причина')}")
+                        except Exception as e:
+                            log.warning("не удалось закоммитить изменения платформы: %s", e)
+                            parts.append(f"Коммит не сделан: {type(e).__name__}: {e}")
                     try:
                         pr = await gitpr.open_pr(pid, p.get("title") or "", changed)
                         if pr.get("status") in ("created", "exists"):
