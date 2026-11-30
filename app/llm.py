@@ -45,17 +45,21 @@ def _too_large(text: str) -> bool:
 def _fit_max_tokens(body: str, messages: list[dict], cap: int) -> int:
     """Сколько токенов вывода поместится в поминутный лимит провайдера.
 
-    Groq сам указывает в ответе «Limit 8000, Requested …» — отнимаем от лимита примерный
-    объём промпта. Если числа в ответе нет, берём общий небольшой потолок cap.
+    Groq сам указывает в ответе «Limit 8000, Requested 12000» — берём его цифру как
+    верхнюю оценку объёма запроса (она включает и промпт, и зарезервированный вывод).
+    Если чисел в ответе нет — грубая оценка по тексту (для русского ~3 символа на токен).
     """
     if not cap:
         return 0
-    match = re.search(r"[Ll]imit[: ]+(\d+)", body)
-    if not match:
+    limit_match = re.search(r"[Ll]imit[: ]+(\d+)", body)
+    if not limit_match:
         return cap
-    limit = int(match.group(1))
-    prompt_tokens = sum(len(str(m.get("content") or "")) for m in messages) // 4 + 200
-    return max(256, min(cap, limit - prompt_tokens))
+    limit = int(limit_match.group(1))
+    request_match = re.search(r"[Rr]equested[: ]+(\d+)", body)
+    requested = int(request_match.group(1)) if request_match else 0
+    if not requested:
+        requested = sum(len(str(m.get("content") or "")) for m in messages) // 3 + 300
+    return max(256, min(cap, limit - requested - 200))
 
 
 def _with_no_tools_hint(messages: list[dict]) -> list[dict]:
