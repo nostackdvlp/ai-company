@@ -239,7 +239,13 @@ class Router:
         order = [r for r in self._dispatch_order(routes, time.time())
                  if r.cooldown_until <= time.time()]
         if order:
-            text = await self._chat_order(order, messages, errors)
+            try:
+                text = await asyncio.wait_for(self._chat_order(order, messages, errors),
+                                              timeout=max(1.0, config.LLM_CHAT_MAX_SEC))
+            except asyncio.TimeoutError:
+                errors.append(f"шаг не уложился в {config.LLM_CHAT_MAX_SEC:.0f} с — "
+                              f"модели не успели ответить")
+                text = None
             if text is not None:
                 return text
         soonest = min((max(r.cooldown_until, r.quarantine_until) for r in routes),

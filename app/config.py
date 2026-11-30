@@ -90,6 +90,9 @@ LLM_IDLE_SEC = float(_env("LLM_IDLE_SEC", "35"))                # пауза м�
 LLM_MAX_GEN_SEC = float(_env("LLM_MAX_GEN_SEC", "360"))         # потолок на весь ответ
 # Если первый маршрут молчит дольше этого — дублируем запрос на следующем свободном.
 LLM_HEDGE_SEC = float(_env("LLM_HEDGE_SEC", "20"))              # 0 — выключить дубли
+# Общий бюджет на один шаг со всеми попытками и повторами на других маршрутах:
+# иначе четыре маршрута по LLM_MAX_GEN_SEC держат задачу четверть часа.
+LLM_CHAT_MAX_SEC = float(_env("LLM_CHAT_MAX_SEC", "420"))
 
 # Защита от бесконечной работы
 MAX_LLM_CALLS_PER_PROJECT = _int("MAX_LLM_CALLS_PER_PROJECT", 200)
@@ -113,6 +116,9 @@ MAX_TOOL_STEPS = _int("MAX_TOOL_STEPS", 8)              # вызовов инс�
 SELFDEV_ENABLED = _bool("SELFDEV_ENABLED", True)
 SELFDEV_SOURCE = _env("SELFDEV_SOURCE")  # откуда копировать код; по умолчанию — папка приложения
 SELFDEV_MAX_FILE_KB = _int("SELFDEV_MAX_FILE_KB", 200)
+# Сколько символов можно записать одним вызовом code_write. Больший фрагмент модель не
+# успевает сгенерировать: ответ обрывается, JSON не закрывается и вся часть задачи гибнет.
+SELFDEV_PAGE_CHARS = _int("SELFDEV_PAGE_CHARS", 8000)
 
 # Автодеплой на Render (необязательно). Секреты — только в переменных окружения.
 RENDER_DEPLOY_HOOK = _env("RENDER_DEPLOY_HOOK")   # ссылка Deploy Hook

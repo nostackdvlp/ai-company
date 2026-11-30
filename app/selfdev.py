@@ -169,6 +169,22 @@ def read_file(path: str) -> str:
     return f"--- {rel} ---\n{text}"
 
 
+def page_error(content: str) -> str:
+    """Почему фрагмент слишком велик для одного ответа (пустая строка — можно).
+
+    Ответ модели ограничен и по времени, и по токенам: большой файл одним куском
+    обрывается на полуслове, JSON не закрывается, и вся работа части задачи теряется.
+    Поэтому большой файл пишется страницами через mode="append".
+    """
+    limit = max(1000, int(config.SELFDEV_PAGE_CHARS))
+    if len(content) <= limit:
+        return ""
+    return (f"фрагмент {len(content)} символов — больше лимита одного ответа ({limit}). "
+            f"Ничего не потеряно: запиши файл страницами — первый кусок до {limit} символов "
+            f"обычным вызовом, следующие с mode=\"append\", продолжая текст с места обрыва, "
+            f"пока файл не закончится. Один вызов — одна страница.")
+
+
 def write_file(path: str, content: str, mode: str = "overwrite") -> str:
     """mode="overwrite" — весь файл, mode="append" — дописать в конец (для больших файлов частями)."""
     ensure_copy()
@@ -181,6 +197,9 @@ def write_file(path: str, content: str, mode: str = "overwrite") -> str:
     limit = max(1, config.SELFDEV_MAX_FILE_KB) * 1024
     if len(content) > limit:
         raise ValueError(f"фрагмент больше {config.SELFDEV_MAX_FILE_KB} КБ — разделите правку")
+    page = page_error(content)
+    if page:
+        raise ValueError(page)
     target = work_dir() / rel
     root = work_dir().resolve()
     if root not in target.resolve().parents and target.resolve() != root:

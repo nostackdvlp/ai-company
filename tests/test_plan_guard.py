@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -99,6 +100,15 @@ def make_router():
     return router, lane
 
 
+def test_write_page_limit() -> None:
+    """Большой файл одним куском обрывается — просим писать страницами."""
+    from app import config, selfdev
+    config.SELFDEV_PAGE_CHARS = 8000
+    assert selfdev.page_error("x" * 100) == ""
+    msg = selfdev.page_error("x" * 9000)
+    assert "append" in msg and "8000" in msg, msg
+
+
 def test_health_order() -> None:
     from app import llm
     router, lane = make_router()
@@ -146,6 +156,34 @@ def test_hedge_wins_with_fast_route() -> None:
     asyncio.run(run())
 
 
+def test_chat_budget() -> None:
+    """Шаг не может длиться столько же, сколько четыре маршрута по отдельности."""
+    from app import config, llm
+    config.LLM_MOCK = False
+    config.LLM_HEDGE_SEC = 0
+    config.LLM_CHAT_MAX_SEC = 0.5
+
+    async def run() -> float:
+        router, lane = make_router()
+        slow = llm.Route(lane, "slow")
+        router.routes["fast"] = [slow]
+
+        async def fake_call(route, messages, max_tokens=None):
+            await asyncio.sleep(5)
+            return "late"
+
+        router._call = fake_call  # type: ignore[method-assign]
+        started = time.monotonic()
+        try:
+            await router.chat("fast", [{"role": "user", "content": "x"}])
+        except llm.LLMUnavailable:
+            return time.monotonic() - started
+        raise AssertionError("ожидалась ошибка LLMUnavailable по бюджету шага")
+
+    took = asyncio.run(run())
+    assert took < 3, took
+
+
 def test_chat_falls_back_on_error() -> None:
     from app import config, llm
     config.LLM_MOCK = False
@@ -188,9 +226,11 @@ def main() -> None:
     test_capabilities_strip()
     test_human_task_by_title_only()
     test_requirements_task_survives()
+    test_write_page_limit()
     test_health_order()
     test_hedge_wins_with_fast_route()
     test_chat_falls_back_on_error()
+    test_chat_budget()
     print("plan guard + route health: OK")
 
 
