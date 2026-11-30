@@ -132,6 +132,7 @@ class Router:
         self.all_routes: dict[str, Route] = {}
         self.missing: set[str] = set()       # "провайдер:модель", которых нет у провайдера
         self.available_models: dict[str, list[str]] = {}
+        self.saved_quarantine: dict[str, dict] = {}  # выведенные маршруты из базы (переживают деплой)
         self.client: Optional[httpx.AsyncClient] = None
 
     @classmethod
@@ -174,6 +175,7 @@ class Router:
                     key = f"{lane.name}:{model}"
                     route = self.all_routes.get(key) or old_routes.get(key) or Route(lane, model)
                     route.lane = lane
+                    self._apply_saved_quarantine(route)
                     self.all_routes[key] = route
                     lst.append(route)
             self.routes[tier] = lst
@@ -304,23 +306,25 @@ class Router:
         route.last_error = error[:300]
         route.failed += 1
 
-    def _hard_fail(self, route: Route) -> None:
+    def _hard_fail(self, route: Route) -> bool:
         """Считает ошибки провайдера подряд и выводит маршрут из тиров после порога.
 
         Пауза перед проверкой растёт вдвое с каждой неудачной попыткой вернуть маршрут,
         поэтому мёртвый провайдер не дёргается вхолостую, а оживший возвращается сам.
+        Возвращает True, если маршрут только что выведен из тиров (нужно сохранить в базе).
         """
         if not config.ROUTE_QUARANTINE_ENABLED:
-            return
+            return False
         route.hard_fails += 1
         if route.hard_fails < config.ROUTE_QUARANTINE_AFTER:
-            return
+            return False
         pause = min(config.ROUTE_PROBE_SEC * (2 ** route.probe_tries), config.ROUTE_PROBE_MAX_SEC)
         route.probe_tries += 1
         route.quarantined = True
         route.quarantine_until = time.time() + pause
         log.warning("маршрут %s выведен из тиров на %s с: %s", route.key, int(pause),
                     route.last_error)
+        return True
 
     def _restore(self, route: Route) -> None:
         route.quarantined = False
@@ -328,6 +332,58 @@ class Router:
         route.hard_fails = 0
         route.probe_tries = 0
         route.last_error = ""
+
+    # ---------- карантин переживает перезапуск ----------
+
+    def _apply_saved_quarantine(self, route: Route) -> None:
+        """Возвращает маршруту сохранённое состояние карантина (после деплоя или перезагрузки)."""
+        row = self.saved_quarantine.get(route.key)
+        if not row or route.quarantined:
+            return
+        route.quarantined = True
+        route.quarantine_until = float(row.get("retry_at") or 0)
+        route.probe_tries = int(row.get("probe_tries") or 0)
+        route.hard_fails = int(row.get("hard_fails") or config.ROUTE_QUARANTINE_AFTER)
+        route.last_error = str(row.get("reason") or "")
+
+    def _remember_quarantine(self, route: Route) -> None:
+        self.saved_quarantine[route.key] = {
+            "reason": route.last_error, "retry_at": route.quarantine_until,
+            "probe_tries": route.probe_tries, "hard_fails": route.hard_fails,
+        }
+
+    async def _save_quarantine(self, route: Route) -> None:
+        """Пишет выведенный маршрут в базу: причина и время следующей проверки."""
+        self._remember_quarantine(route)
+        try:
+            await db.save_quarantined(route.key, route.provider, route.model, route.last_error,
+                                      route.quarantine_until, route.probe_tries, route.hard_fails)
+        except Exception:
+            log.warning("не удалось сохранить карантин %s", route.key, exc_info=True)
+
+    async def _drop_quarantine(self, route: Route) -> None:
+        self.saved_quarantine.pop(route.key, None)
+        try:
+            await db.forget_quarantined(route.key)
+        except Exception:
+            log.warning("не удалось убрать карантин %s", route.key, exc_info=True)
+
+    async def load_quarantine_state(self) -> None:
+        """Поднимает карантин из базы при старте: после деплоя мёртвые маршруты не дёргаются заново."""
+        if not config.ROUTE_QUARANTINE_ENABLED:
+            return
+        try:
+            self.saved_quarantine = await db.load_quarantined()
+        except Exception:
+            log.warning("не удалось прочитать карантин маршрутов", exc_info=True)
+            return
+        for route in self.all_routes.values():
+            self._apply_saved_quarantine(route)
+        active = [r for r in self.all_routes.values() if r.quarantined]
+        if active:
+            soonest = min(r.quarantine_until for r in active)
+            log.info("из базы восстановлено выведенных маршрутов: %s (ближайшая проверка через %s с)",
+                     len(active), max(0, int(soonest - time.time())))
 
     async def _probe_route(self, route: Route) -> bool:
         """Короткий живой запрос к модели, выведенной из тиров."""
@@ -360,12 +416,14 @@ class Router:
                 for route in due:
                     if await self._probe_route(route):
                         self._restore(route)
+                        await self._drop_quarantine(route)
                         log.info("маршрут %s снова в работе", route.key)
                     else:
                         pause = min(config.ROUTE_PROBE_SEC * (2 ** route.probe_tries),
                                     config.ROUTE_PROBE_MAX_SEC)
                         route.probe_tries += 1
                         route.quarantine_until = time.time() + pause
+                        await self._save_quarantine(route)
             except Exception:
                 log.warning("проверка выведенных маршрутов не удалась", exc_info=True)
 
@@ -473,6 +531,7 @@ class Router:
             route.hard_fails = 0
             if route.quarantined:
                 self._restore(route)
+                await self._drop_quarantine(route)
             return text
 
         body = resp.text[:800]
@@ -487,10 +546,12 @@ class Router:
             self._fail(route, 3600, f"ключ не принят ({status})")
         elif status == 402:
             self._fail(route, 900, f"нужна оплата (402): {body[:150]}")
-            self._hard_fail(route)
+            if self._hard_fail(route):
+                await self._save_quarantine(route)
         elif status == 404:
             self._fail(route, 6 * 3600, f"модель не найдена (404): {body[:150]}")
-            self._hard_fail(route)
+            if self._hard_fail(route):
+                await self._save_quarantine(route)
         elif status in (400, 413, 422):
             if _tool_call_rejected(body):
                 # не постоянная ошибка маршрута — короткая пауза, повтор делает chat()
@@ -503,7 +564,8 @@ class Router:
                 self._fail(route, 30 * 60, f"запрос отклонён ({status}): {body[:150]}")
         elif status >= 500:
             self._fail(route, 180, f"ошибка сервера {status}: {body[:150]}")
-            self._hard_fail(route)
+            if self._hard_fail(route):
+                await self._save_quarantine(route)
         else:
             self._fail(route, 120, f"ошибка сервера {status}")
         raise _RouteError(route.last_error)

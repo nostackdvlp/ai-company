@@ -19,6 +19,8 @@ async def main() -> None:
     await storage.startup_sync()
     router = Router.from_config()
     await router.validate_models()
+    # выведенные из тиров маршруты берём из базы: после деплоя не тратим попытки на мёртвых
+    await router.load_quarantine_state()
     orchestrator = Orchestrator(router)
     jobs = [asyncio.create_task(orchestrator.run_forever()),
             asyncio.create_task(router.quarantine_watchdog())]

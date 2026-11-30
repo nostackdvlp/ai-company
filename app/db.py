@@ -112,6 +112,20 @@ owner_tasks = Table(
     Column("updated_at", Float, default=time.time),
 )
 
+# Выведенные из тиров маршруты: переживают перезапуск, чтобы после деплоя платформа
+# не тратила попытки на уже известных мёртвых провайдеров.
+route_quarantine = Table(
+    "route_quarantine", metadata,
+    Column("key", String(200), primary_key=True),   # "провайдер[:N]:модель"
+    Column("provider", String(60), default=""),
+    Column("model", String(160), default=""),
+    Column("reason", Text, default=""),            # последняя ошибка провайдера
+    Column("retry_at", Float, default=0),           # когда сторожу снова пробовать
+    Column("probe_tries", Integer, default=0),      # сколько раз пробовали вернуть
+    Column("hard_fails", Integer, default=0),
+    Column("updated_at", Float, default=time.time),
+)
+
 # Файлы проектов хранятся и на диске (рабочая копия), и в базе: на серверах вроде Render
 # диск стирается при перезапуске, а база — нет.
 files = Table(
@@ -187,6 +201,28 @@ async def save_setting(key: str, value) -> None:
     value = str(value)
     await kv_set(key, value)
     _apply_setting(key, value)
+
+
+# ---------- выведенные из тиров маршруты ----------
+
+async def load_quarantined() -> dict[str, dict]:
+    """Выведенные маршруты по ключу «провайдер[:N]:модель»."""
+    return {r["key"]: r for r in await fetch_all(select(route_quarantine))}
+
+
+async def save_quarantined(key: str, provider: str, model: str, reason: str,
+                           retry_at: float, probe_tries: int, hard_fails: int) -> None:
+    values = dict(provider=provider, model=model, reason=reason[:2000], retry_at=retry_at,
+                  probe_tries=probe_tries, hard_fails=hard_fails, updated_at=time.time())
+    async with engine.begin() as conn:
+        res = await conn.execute(update(route_quarantine)
+                                 .where(route_quarantine.c.key == key).values(**values))
+        if res.rowcount == 0:
+            await conn.execute(insert(route_quarantine).values(key=key, **values))
+
+
+async def forget_quarantined(key: str) -> None:
+    await execute(delete(route_quarantine).where(route_quarantine.c.key == key))
 
 
 # ---------- файлы проектов ----------
