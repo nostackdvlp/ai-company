@@ -23,7 +23,7 @@ log = logging.getLogger("selfdev")
 
 # Проекты с этой пометкой получают доступ к коду платформы.
 TAG = "[платформа] "
-TOOLS = ("code_list", "code_read", "code_write", "code_diff")
+TOOLS = ("code_list", "code_read", "code_write", "code_edit", "code_diff")
 
 TEXT_EXT = {
     ".py", ".html", ".htm", ".js", ".css", ".md", ".yaml", ".yml", ".json", ".txt",
@@ -167,6 +167,42 @@ def read_file(path: str) -> str:
     if len(text) > MAX_READ:
         text = text[:MAX_READ] + f"\n…(файл длиннее {MAX_READ} символов, показано начало)"
     return f"--- {rel} ---\n{text}"
+
+
+def apply_edit(text: str, old: str, new: str, count: int = 1) -> str:
+    """Точечная замена фрагмента — основной способ править большие файлы.
+
+    Перезапись файла целиком на 45 КБ требует нескольких ответов модели и легко
+    ломается; замена одного фрагмента — один короткий ответ и точное изменение.
+    """
+    if not old:
+        raise ValueError("нужен фрагмент old — что именно заменить (скопируй его из code_read)")
+    found = text.count(old)
+    if found == 0:
+        raise ValueError("фрагмент old не найден дословно: скопируй его из code_read вместе с отступами")
+    if found > 1 and count < 2:
+        raise ValueError(f"фрагмент встречается {found} раз — добавь соседние строки, "
+                         f"чтобы он стал уникальным")
+    return text.replace(old, new, count)
+
+
+def edit_file(path: str, old: str, new: str, count: int = 1) -> str:
+    """Заменяет фрагмент файла платформы, не переписывая его целиком."""
+    ensure_copy()
+    rel = _clean(path)
+    target = work_dir() / rel
+    root = work_dir().resolve()
+    if not target.is_file():
+        raise ValueError(f"файла {rel} нет в репозитории")
+    if root not in target.resolve().parents and target.resolve() != root:
+        raise ValueError("путь выходит за пределы репозитория")
+    page = page_error(str(new))
+    if page:
+        raise ValueError(page)
+    updated = apply_edit(_text(target), str(old), str(new), max(1, int(count or 1)))
+    target.write_text(updated, encoding="utf-8")
+    lines = updated.count("\n") + 1
+    return f"Изменён {rel}: заменён фрагмент, теперь {lines} строк"
 
 
 def page_error(content: str) -> str:

@@ -289,6 +289,9 @@ class Orchestrator:
                     return selfdev.write_file(str(obj.get("path") or ""),
                                               str(obj.get("content") or ""),
                                               str(obj.get("mode") or "overwrite"))
+                if action == "code_edit":
+                    return selfdev.edit_file(str(obj.get("path") or ""), str(obj.get("old") or ""),
+                                             str(obj.get("new") or ""), int(obj.get("count") or 1))
                 return selfdev.diff_text() or "Изменений в коде платформы пока нет."
         except Exception as e:
             return f"Ошибка инструмента: {type(e).__name__}: {e}"
@@ -874,9 +877,12 @@ def _platform_brief() -> str:
         "\n\nЭТО ЗАДАЧА ПО РАЗВИТИЮ САМОЙ ПЛАТФОРМЫ. Ниже — копия её исходного кода; "
         "работающий сервис не затрагивается, в конце проекта будет собран патч.\n"
         "Инструменты: code_list — список файлов, code_read — прочитать файл, "
-        "code_write — записать файл целиком, code_diff — показать накопленные изменения.\n"
+        "code_edit — точная замена фрагмента (old → new), code_write — записать файл целиком, "
+        "code_diff — показать накопленные изменения.\n"
         "Правила: сначала прочитай файл и его соседей, потом меняй целиком, без «остальное без изменений»; "
-        "Интерфейс платформы — один файл app/static/index.html (без сборки и без src/). "
+        "Интерфейс платформы — один файл app/static/index.html (без сборки и без src/), он "
+        "большой: правь его точечно через code_edit (скопируй нужный фрагмент из code_read), "
+        "а перезапись целиком оставь для новых небольших файлов. "
         "Меняй код платформы ТОЛЬКО через code_write: он пишет в копию репозитория и попадает "
         "в патч. Инструмент write пишет в папку проекта и в патч НЕ попадает — для задач "
         "по платформе его не используй.\n"
@@ -960,7 +966,7 @@ def _tool_arg(action: str, obj: dict) -> str:
         return str(obj.get("query") or "")[:150]
     if action == "fetch":
         return str(obj.get("url") or "")[:200]
-    if action in ("write", "code_read", "code_write"):
+    if action in ("write", "code_read", "code_write", "code_edit"):
         return str(obj.get("path") or "")[:150]
     if action == "code_diff":
         return "патч изменений"

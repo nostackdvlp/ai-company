@@ -108,6 +108,19 @@ def test_platform_brief_points_to_code_write() -> None:
     assert "code_write" in brief and "write" in brief
 
 
+def test_point_edit() -> None:
+    """Большой файл правится заменой фрагмента, а не перезаписью целиком."""
+    from app import selfdev
+    html = "<style>body{color:#111}</style>\n<div>a</div>"
+    assert selfdev.apply_edit(html, "#111", "#222").startswith("<style>body{color:#222}")
+    for bad, needle in ((html, "nope"), ("a a", "a")):
+        try:
+            selfdev.apply_edit(bad, needle, "x")
+        except ValueError:
+            continue
+        raise AssertionError(f"ожидалась ошибка для {needle!r}")
+
+
 def test_write_page_limit() -> None:
     """Большой файл одним куском обрывается — просим писать страницами."""
     from app import config, selfdev
@@ -235,6 +248,7 @@ def main() -> None:
     test_human_task_by_title_only()
     test_requirements_task_survives()
     test_platform_brief_points_to_code_write()
+    test_point_edit()
     test_write_page_limit()
     test_health_order()
     test_hedge_wins_with_fast_route()
