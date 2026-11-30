@@ -18,7 +18,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config, db, gitpr, safety, scout, selfdev, tools
-from .agents import CEO_PLAN_PROMPT, CEO_REPORT_PROMPT, QA_REVIEW_PROMPT, ROLES, tools_prompt
+from .agents import (CEO_PLAN_PROMPT, CEO_REPORT_PROMPT, DECOMPOSE_PROMPT, MERGE_PROMPT,
+                     QA_REVIEW_PROMPT, ROLES, tools_prompt)
 from .llm import LLMUnavailable, Router, complete_json, parse_json
 
 log = logging.getLogger("orchestrator")
@@ -341,10 +342,15 @@ class Orchestrator:
         own_code = selfdev.TOOLS if platform and role.key in ("cto", "developer", "qa") else ()
         await db.update_task(t["id"], status="running")
         user = await _task_context(p, t, by_seq)
+        wanted = tuple(role.tools) + own_code
         try:
-            out = await self._agent(pid, role.tier, role.system_prompt(), user, tuple(role.tools) + own_code,
-                                    job_key=f"task:{t['id']}", task_id=t["id"], actor=role.key,
-                                    platform=platform)
+            parts = await self._plan_parts(p, t, user)
+            if parts:
+                out = await self._run_parts(p, t, role, user, parts, wanted, platform)
+            else:
+                out = await self._agent(pid, role.tier, role.system_prompt(), user, wanted,
+                                        job_key=f"task:{t['id']}", task_id=t["id"], actor=role.key,
+                                        platform=platform)
             result = str(out.get("result") or "").strip()
             if not result:
                 raise ValueError("пустой результат")
@@ -361,6 +367,98 @@ class Orchestrator:
         await db.update_task(t["id"], status=next_status, result=result, errors=0)
         if next_status == "done":
             await _notify_progress(pid, t, role.label)
+
+    # ---------- 2a. дробление крупной задачи ----------
+
+    async def _plan_parts(self, p: dict, t: dict, user: str) -> list[dict]:
+        """Делит крупную задачу на независимые части. Пустой список — задачу не дробим."""
+        if not config.DECOMPOSE_ENABLED or config.MAX_SUBTASKS < 2:
+            return []
+        size = len(t["description"] or "") + len(user)
+        if size < config.SUBTASK_MIN_CHARS:
+            return []  # мелкая задача: накладные расходы больше выигрыша
+        if self.router.free_slots() < 2:
+            return []  # все полосы заняты другими задачами — делить некуда
+        try:
+            plan = await self._llm(
+                p["id"], "fast", DECOMPOSE_PROMPT.format(max_parts=config.MAX_SUBTASKS),
+                f"Цель проекта: {p['goal']}\n\nЗадача №{t['seq']}: {t['title']}\n"
+                f"Что сделать: {t['description']}\nОжидаемый результат: {t['deliverable']}")
+        except ValueError:
+            return []  # модель не дала корректный план — делаем задачу целиком
+        parts = []
+        raw = plan.get("parts")
+        for item in (raw if isinstance(raw, list) else [])[: config.MAX_SUBTASKS]:
+            if not isinstance(item, dict):
+                continue
+            prompt = str(item.get("prompt") or "").strip()
+            if not prompt:
+                continue
+            parts.append({
+                "title": str(item.get("title") or f"часть {len(parts) + 1}")[:200],
+                "scope": str(item.get("scope") or "")[:500],
+                "prompt": prompt[:6000],
+            })
+        return parts if len(parts) >= 2 else []
+
+    async def _run_parts(self, p: dict, t: dict, role, user: str, parts: list[dict],
+                         wanted: tuple, platform: bool) -> dict:
+        """Выполняет части параллельно и собирает из них один результат."""
+        pid = p["id"]
+        await db.log_event(pid, "system", "decompose",
+                           "задача разделена на части: " + "; ".join(x["title"] for x in parts),
+                           task_id=t["id"])
+
+        async def run_part(i: int, part: dict) -> dict | None:
+            if not await self._still_running(pid):
+                return None
+            part_user = (
+                user
+                + f"\n\nЭТО ЧАСТЬ {i + 1} ИЗ {len(parts)} ОБЩЕЙ ЗАДАЧИ: {part['title']}\n"
+                + (f"Твой участок работы (чужие участки не трогай): {part['scope']}\n" if part["scope"] else "")
+                + f"Что сделать в этой части:\n{part['prompt']}\n\n"
+                "Сделай только свою часть. Остальные части параллельно делают коллеги, "
+                "их результаты сведут отдельно — не бери их работу на себя."
+            )
+            try:
+                return await self._agent(pid, role.tier, role.system_prompt(), part_user, wanted,
+                                         job_key=f"task:{t['id']}", task_id=t["id"],
+                                         actor=f"{role.key}/часть {i + 1}", platform=platform)
+            except ValueError as e:
+                await db.log_event(pid, role.key, "error", f"часть {i + 1}: {e}", task_id=t["id"])
+                return None
+
+        results = await asyncio.gather(*(run_part(i, part) for i, part in enumerate(parts)))
+        done = [(parts[i], r) for i, r in enumerate(results)
+                if r and str(r.get("result") or "").strip()]
+        if not done:
+            raise ValueError("ни одна часть задачи не дала результата")
+        return await self._merge_parts(p, t, done)
+
+    async def _merge_parts(self, p: dict, t: dict, done: list) -> dict:
+        """Сборка результата из выполненных частей."""
+        blocks, files = [], []
+        for i, (part, out) in enumerate(done, start=1):
+            if isinstance(out.get("files"), list):
+                files.extend(out["files"])
+            blocks.append(f"### Часть {i}: {part['title']}\n{str(out.get('result') or '')[:3000]}")
+        names = _list_files(p["id"])
+        user = (
+            f"Цель проекта: {p['goal']}\nЗадача №{t['seq']}: {t['title']}\n"
+            f"Требования: {t['description']}\nОжидаемый результат: {t['deliverable']}\n\n"
+            "Результаты параллельных частей (выполнены разными исполнителями одновременно):\n"
+            + "\n\n".join(blocks)
+            + ("\n\nФайлы проекта сейчас: " + ", ".join(names) if names else "")
+        )
+        try:
+            merged = await self._llm(p["id"], "strong", MERGE_PROMPT, user)
+            text = str(merged.get("result") or "").strip()
+        except ValueError:
+            text = ""
+        if not text:  # сборщик не справился — отдаём части как есть
+            text = "\n\n".join(f"**{part['title']}**\n{str(out.get('result') or '')}"
+                               for part, out in done)
+        return {"result": text, "files": files}
 
     async def review_task(self, p: dict, t: dict) -> None:
         pid = p["id"]

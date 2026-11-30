@@ -122,6 +122,12 @@ SCOUT_TIMEOUT = _int("SCOUT_TIMEOUT", 45)
 # Сколько задач команда выполняет одновременно (распределяются по разным провайдерам)
 MAX_PARALLEL_TASKS = _int("MAX_PARALLEL_TASKS", 4)
 
+# Дробление крупной задачи на независимые части, которые выполняются параллельно разными
+# моделями, и сборка из них одного результата.
+DECOMPOSE_ENABLED = _bool("DECOMPOSE_ENABLED", True)
+MAX_SUBTASKS = _int("MAX_SUBTASKS", 3)              # на сколько частей дробить одну задачу
+SUBTASK_MIN_CHARS = _int("SUBTASK_MIN_CHARS", 600)  # мелкие задачи не дробим — накладные расходы
+
 TICK_SECONDS = float(_env("TICK_SECONDS", "2"))
 JOB_TIMEOUT = float(_env("JOB_TIMEOUT", "3600"))  # потолок на одну единицу работы: план, задача, отчёт
 
@@ -149,4 +155,6 @@ RUNTIME_SETTINGS = {
     "WEB_TOOLS_ENABLED": bool,
     "CODE_EXEC_ENABLED": bool,
     "MAX_TOOL_STEPS": int,
+    "DECOMPOSE_ENABLED": bool,
+    "MAX_SUBTASKS": int,
 }

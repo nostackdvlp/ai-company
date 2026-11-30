@@ -180,6 +180,8 @@ textarea{resize:vertical;min-height:70px}
       <div class="card settings" style="max-width:640px">
         <label><span><b>Утверждать план каждого проекта</b><br><span class="muted small">Если выключить, команда начинает работу сразу после планирования</span></span><input type="checkbox" id="s_REQUIRE_PLAN_APPROVAL"></label>
         <label><span><b>Задач одновременно</b><br><span class="muted small">Сколько задач выполняется параллельно (распределяются по провайдерам)</span></span><input type="number" min="1" max="32" id="s_MAX_PARALLEL_TASKS"></label>
+        <label><span><b>Дробить крупные задачи</b><br><span class="muted small">Задача режется на независимые части, части делаются параллельно разными моделями, результат собирается в один</span></span><input type="checkbox" id="s_DECOMPOSE_ENABLED"></label>
+        <label><span><b>Максимум частей в задаче</b></span><input type="number" min="2" max="8" id="s_MAX_SUBTASKS"></label>
         <label><span><b>Лимит обращений на проект</b><br><span class="muted small">Защита от бесконечной работы</span></span><input type="number" min="10" max="5000" id="s_MAX_LLM_CALLS_PER_PROJECT"></label>
         <label><span><b>Максимум задач в плане</b></span><input type="number" min="2" max="60" id="s_MAX_TASKS_PER_PROJECT"></label>
         <label><span><b>Доработок после проверки QA</b></span><input type="number" min="1" max="10" id="s_MAX_REVISIONS"></label>

@@ -181,12 +181,8 @@ class Router:
         routes = self.routes.get(tier) or self.routes.get("strong") or []
         if not routes:
             raise LLMUnavailable(time.time() + 3600, "нет ни одной доступной модели (проверьте ключи в .env)")
-        now = time.time()
-        ready = [r for r in routes if r.cooldown_until <= now]
-        free = [r for r in ready if r.lane.inflight < r.lane.max_concurrent]
-        busy = [r for r in ready if r not in free]
         errors = []
-        for route in free + busy:
+        for route in self._dispatch_order(routes, time.time()):
             if route.cooldown_until > time.time():
                 continue
             try:
@@ -204,6 +200,30 @@ class Router:
             if wait > 0:
                 await asyncio.sleep(wait)
             lane.last_call = time.time()
+
+    def free_slots(self) -> int:
+        """Сколько запросов можно отправить прямо сейчас, не дожидаясь освобождения полос."""
+        return sum(max(0, lane.max_concurrent - lane.inflight) for lane in self.lanes.values())
+
+    def _dispatch_order(self, routes: list[Route], now: float) -> list[Route]:
+        """Порядок попыток: сначала наименее занятые полосы, затем занятые.
+
+        Раньше побеждал первый маршрут из списка приоритетов, поэтому почти весь поток
+        задач уходил в одну модель, а остальные провайдеры простаивали. Теперь первым
+        идёт полоса с наименьшим числом активных запросов и без паузы между запросами;
+        при равенстве — та, что дольше всех не получала работу (круговой обход).
+        Так несколько задач действительно выполняются разными моделями одновременно.
+        """
+        ready = [r for r in routes if r.cooldown_until <= now]
+        free = [r for r in ready if r.lane.inflight < r.lane.max_concurrent]
+        busy = [r for r in ready if r not in free]
+
+        def delay(r: Route) -> float:
+            return max(0.0, r.lane.last_call + r.lane.min_interval - now)
+
+        free.sort(key=lambda r: (delay(r), r.lane.inflight, r.lane.last_call, r.key))
+        busy.sort(key=lambda r: (r.lane.inflight, r.lane.last_call, r.key))
+        return free + busy
 
     def _fail(self, route: Route, pause: float, error: str) -> None:
         route.cooldown_until = time.time() + pause
