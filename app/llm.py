@@ -241,9 +241,19 @@ class Router:
                 if resp.status_code != 200:
                     await resp.aread()
                 else:
-                    async for line in resp.aiter_lines():
-                        if time.time() - started > MAX_GENERATION_SECONDS:
+                    lines = resp.aiter_lines()
+                    while True:
+                        # абсолютный потолок: ждём строку не дольше, чем осталось от лимита,
+                        # поэтому медленно «капающий» стрим не держит задание вечно
+                        left = MAX_GENERATION_SECONDS - (time.time() - started)
+                        if left <= 0:
                             raise httpx.ReadTimeout("генерация идёт слишком долго")
+                        try:
+                            line = await asyncio.wait_for(lines.__anext__(), timeout=left)
+                        except StopAsyncIteration:
+                            break
+                        except asyncio.TimeoutError:
+                            raise httpx.ReadTimeout("генерация идёт слишком долго") from None
                         line = line.strip()
                         if not line.startswith("data:"):
                             continue

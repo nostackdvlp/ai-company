@@ -98,6 +98,7 @@ MAX_TOOL_STEPS = _int("MAX_TOOL_STEPS", 8)              # вызовов инс�
 MAX_PARALLEL_TASKS = _int("MAX_PARALLEL_TASKS", 4)
 
 TICK_SECONDS = float(_env("TICK_SECONDS", "2"))
+JOB_TIMEOUT = float(_env("JOB_TIMEOUT", "3600"))  # потолок на одну единицу работы: план, задача, отчёт
 
 # Веб-панель управления
 WEB_ENABLED = _bool("WEB_ENABLED", True)

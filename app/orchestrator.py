@@ -55,6 +55,8 @@ class Orchestrator:
                 pass
         for job in self.jobs.values():
             job.cancel()
+        self.jobs.clear()
+        self.job_info.clear()
 
     # ---------- планировщик ----------
 
@@ -64,10 +66,16 @@ class Orchestrator:
     def _spawn(self, key: str, project: dict, coro, info: dict) -> None:
         async def runner():
             try:
-                await self._guard(project, coro)
+                await asyncio.wait_for(self._guard(project, coro), timeout=config.JOB_TIMEOUT)
+            except asyncio.TimeoutError:
+                log.warning("задание %s не уложилось в %.0f с — снимаю с учёта", key, config.JOB_TIMEOUT)
+                await db.log_event(project["id"], "system", "job_timeout",
+                                   f"{key}: остановлено по таймауту {config.JOB_TIMEOUT:.0f} с")
             finally:
-                self.jobs.pop(key, None)
-                self.job_info.pop(key, None)
+                # снимаем только своё задание: под тем же ключом могло появиться новое
+                if self.jobs.get(key) is asyncio.current_task():
+                    self.jobs.pop(key, None)
+                    self.job_info.pop(key, None)
         self.job_info[key] = {**info, "project_id": project["id"], "started": time.time()}
         self.jobs[key] = asyncio.create_task(runner())
 
