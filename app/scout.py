@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from typing import Optional
 
 import httpx
 
-from . import config, db, providers, storage
+from . import config, db, discover, providers, storage
 from .catalog import CATALOG
 
 log = logging.getLogger("scout")
@@ -29,11 +30,54 @@ STATE: dict = {"status": "idle", "message": "", "started": 0.0, "finished": 0.0,
 _lock = asyncio.Lock()
 _task: Optional[asyncio.Task] = None
 MAX_MODELS_PER_PROVIDER = 2
+# Сколько моделей пробовать за одну проверку. Шлюзы отдают сотни: перебирать все
+# нельзя, но и одной (первой, обычно платной) мало.
+MAX_PROBE_MODELS = 4
+_FREE_RE = re.compile(r"(?:^|[-_/:.])free(?:$|[-_/:.])", re.IGNORECASE)
+
+
+def _res(state: str, detail: str, models=None, latency: int = 0, model: str = "",
+         free_models=None) -> dict:
+    return {"state": state, "detail": detail, "models": list(models or []),
+            "free_models": list(free_models or []), "latency": latency, "model": model}
+
+
+def _is_free_model(model: str, pricing=None) -> bool:
+    """Бесплатная ли модель: явный `free` в ID или нулевая цена в /models."""
+    if _FREE_RE.search(str(model or "")):
+        return True
+    if isinstance(pricing, dict):
+        try:
+            return float(pricing.get("input", 1)) == 0 and float(pricing.get("output", 1)) == 0
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
+def _probe_order(models: list[str], hint: str = "", free_ids=()) -> list[str]:
+    """Порядок моделей для пробы.
+
+    Шлюзы (OpenRouter, Vercel и подобные) отдают сотни моделей, и первая в списке
+    обычно платная: проба такой модели получает 402/403, а живой провайдер
+    выглядел мёртвым. Поэтому сначала подсказка из каталога, затем бесплатные
+    модели, и только потом остальные — с ограничением на число попыток.
+    """
+    free = set(free_ids)
+    ordered: list[str] = []
+    if hint and (not models or hint in models):
+        ordered.append(hint)
+    ordered += [m for m in models if m in free or _is_free_model(m)]
+    ordered += list(models)
+    out: list[str] = []
+    for m in ordered:
+        if m and m not in out:
+            out.append(m)
+    return out[:max(1, MAX_PROBE_MODELS)]
 
 
 def status() -> dict:
     return {**STATE, "enabled": config.SCOUT_ENABLED, "interval": config.SCOUT_INTERVAL,
-            "budget": config.SCOUT_MAX_CANDIDATES}
+            "budget": config.SCOUT_MAX_CANDIDATES, "discovery": config.SCOUT_DISCOVERY_ENABLED}
 
 
 def start(router=None) -> dict:
@@ -59,69 +103,102 @@ async def probe(client: httpx.AsyncClient, base_url: str, key: str = "",
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     started = time.time()
     models: list[str] = []
+    free_ids: set[str] = set()
     try:
         r = await client.get(f"{base}/models", headers=headers)
     except Exception as e:
-        return {"state": "dead", "detail": f"{type(e).__name__}: {e}", "models": [],
-                "latency": int((time.time() - started) * 1000), "model": ""}
+        return _res("dead", f"{type(e).__name__}: {e}",
+                    latency=int((time.time() - started) * 1000))
 
     if r.status_code in (401, 403):
-        return {"state": "needs_key", "detail": f"HTTP {r.status_code}: нужен ключ",
-                "models": [], "latency": 0, "model": ""}
+        return _res("needs_key", f"HTTP {r.status_code}: нужен ключ")
     if r.status_code == 402:
-        return {"state": "needs_card", "detail": "HTTP 402: требуется оплата",
-                "models": [], "latency": 0, "model": ""}
+        return _res("needs_card", "HTTP 402: требуется оплата")
     if r.status_code == 200:
         try:
             data = r.json().get("data") or []
-            models = [str(m.get("id")) for m in data if isinstance(m, dict) and m.get("id")]
         except ValueError:
-            return {"state": "dead", "detail": "вместо JSON пришёл не-JSON ответ",
-                    "models": [], "latency": 0, "model": ""}
+            return _res("dead", "вместо JSON пришёл не-JSON ответ")
+        for m in data:
+            if not isinstance(m, dict) or not m.get("id"):
+                continue
+            mid = str(m["id"])
+            models.append(mid)
+            if _is_free_model(mid, m.get("pricing")):
+                free_ids.add(mid)
     elif r.status_code == 404:
         models = []  # некоторые сервисы не отдают /models — проверим запросом
     else:
-        return {"state": "dead", "detail": f"HTTP {r.status_code}", "models": [],
-                "latency": 0, "model": ""}
+        return _res("dead", f"HTTP {r.status_code}")
 
-    # Список моделей провайдера главнее догадки из каталога: имена меняются,
-    # и «gpt-4o-mini» у шлюза может уже не существовать.
-    if model and (not models or model in models):
-        candidate = model
-    else:
-        candidate = models[0] if models else ""
-    if not candidate:
-        return {"state": "dead", "detail": "нет списка моделей и не задана модель для пробы",
-                "models": models, "latency": 0, "model": ""}
+    candidates = _probe_order(models, model, free_ids)
+    if not candidates:
+        return _res("dead", "нет списка моделей и не задана модель для пробы",
+                    models=models, free_models=sorted(free_ids))
 
-    try:
-        rr = await client.post(f"{base}/chat/completions",
-                               headers={**headers, "Content-Type": "application/json"},
-                               json={"model": candidate, "stream": False, "max_tokens": 8,
-                                     "messages": [{"role": "user", "content": "ping"}]})
-    except Exception as e:
-        return {"state": "dead", "detail": f"{type(e).__name__}: {e}", "models": models,
-                "latency": 0, "model": candidate}
-    if rr.status_code in (401, 403):
-        return {"state": "needs_key", "detail": f"HTTP {rr.status_code}: нужен ключ",
-                "models": models, "latency": 0, "model": candidate}
-    if rr.status_code == 402:
-        return {"state": "needs_card", "detail": "HTTP 402: требуется оплата",
-                "models": models, "latency": 0, "model": candidate}
-    if rr.status_code != 200:
-        return {"state": "dead", "detail": f"HTTP {rr.status_code}: {rr.text[:120]}",
-                "models": models, "latency": 0, "model": candidate}
-    try:
-        choices = rr.json().get("choices") or []
-        text = str((choices[0].get("message") or {}).get("content") or "") if choices else ""
-    except (ValueError, AttributeError, IndexError):
-        return {"state": "dead", "detail": "некорректный ответ модели", "models": models,
-                "latency": 0, "model": candidate}
-    if not text.strip():
-        return {"state": "dead", "detail": "пустой ответ модели", "models": models,
-                "latency": 0, "model": candidate}
-    return {"state": "ok", "detail": f"ответила {candidate}", "models": models,
-            "latency": int((time.time() - started) * 1000), "model": candidate}
+    errors: list[str] = []
+    saw_card = False
+    saw_hard = False
+    for candidate in candidates:
+        try:
+            rr = await client.post(f"{base}/chat/completions",
+                                   headers={**headers, "Content-Type": "application/json"},
+                                   json={"model": candidate, "stream": False, "max_tokens": 64,
+                                         "messages": [{"role": "user", "content": "ping"}]})
+        except Exception as e:
+            errors.append(f"{candidate}: {type(e).__name__}")
+            saw_hard = True
+            continue
+        if rr.status_code == 401 or (rr.status_code == 403 and not key):
+            # без ключа 403 — это отказ в доступе, а не «модель платная»
+            return _res("needs_key", f"HTTP {rr.status_code}: нужен ключ",
+                        models=models, free_models=sorted(free_ids), model=candidate)
+        if rr.status_code == 403 and key and "customer_verification_required" in rr.text:
+            # ключ принят, но аккаунт не верифицирован (нет карты): провайдер жив
+            return _res("needs_card", "HTTP 403: нужна карта / верификация аккаунта",
+                        models=models, free_models=sorted(free_ids), model=candidate)
+        if rr.status_code == 402:
+            saw_card = True
+            errors.append(f"{candidate}: HTTP 402 оплата")
+            continue
+        if rr.status_code >= 500:
+            saw_hard = True
+            errors.append(f"{candidate}: HTTP {rr.status_code}")
+            continue
+        if rr.status_code != 200:
+            # 400/403/404/422 — отказ по конкретной модели: провайдер жив, пробуем дальше
+            errors.append(f"{candidate}: HTTP {rr.status_code} {rr.text[:60]}".strip())
+            continue
+        try:
+            choices = rr.json().get("choices") or []
+            msg = (choices[0].get("message") or {}) if choices else {}
+            text = str(msg.get("content") or "")
+        except (ValueError, AttributeError, IndexError):
+            errors.append(f"{candidate}: некорректный ответ")
+            saw_hard = True
+            continue
+        if not text.strip():
+            think = msg.get("reasoning") or msg.get("reasoning_content") or ""
+            if isinstance(think, str) and think.strip():
+                # reasoning-модель потратила лимит на размышления, но ответила — она жива
+                return _res("ok", f"ответила {candidate} (только reasoning)",
+                            models=models, model=candidate,
+                            latency=int((time.time() - started) * 1000),
+                            free_models=sorted(free_ids))
+            errors.append(f"{candidate}: пустой ответ")
+            continue
+        return _res("ok", f"ответила {candidate}", models=models, model=candidate,
+                    latency=int((time.time() - started) * 1000),
+                    free_models=sorted(free_ids))
+
+    detail = "; ".join(errors)[:180] or "ни одна модель не ответила"
+    if saw_card and not saw_hard:
+        return _res("needs_card", f"HTTP 402: требуется оплата ({detail})",
+                    models=models, free_models=sorted(free_ids))
+    if saw_hard and len(errors) >= len(candidates):
+        return _res("dead", detail, models=models, free_models=sorted(free_ids))
+    return _res("model_error", f"провайдер отвечает, но бесплатной модели нет: {detail}",
+                models=models, free_models=sorted(free_ids))
 
 
 async def _ticket(name: str, meta: dict) -> Optional[dict]:
@@ -136,8 +213,14 @@ async def _ticket(name: str, meta: dict) -> Optional[dict]:
 
 
 def _add_provider(reg: dict, name: str, meta: dict, res: dict) -> None:
-    models = [m for m in (res.get("models") or []) if ":" not in m][:MAX_MODELS_PER_PROVIDER] \
-        or [res["model"]]
+    # В маршруты идут только проверенная модель и модели с нулевой ценой из /models.
+    # Раньше брались первые из списка — у шлюзов они платные, и провайдер,
+    # подключённый как бесплатный, на деле тратил квоту на платные модели.
+    picked: list[str] = []
+    for m in [res.get("model") or ""] + list(res.get("free_models") or []):
+        if m and ":" not in m and m not in picked:
+            picked.append(m)
+    models = picked[:MAX_MODELS_PER_PROVIDER] or [res["model"]]
     reg["providers"][name] = {
         "title": meta.get("title") or name,
         "base_url": meta["base_url"].rstrip("/"),
@@ -170,6 +253,8 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
                      finished=0.0, added=[], tickets=[], results=[])
         reg = providers.load()
         results, added, tickets, broken = [], [], [], []
+        found_names: list[str] = []
+        disc_note = ""
         changed = False
         try:
             items = list(catalog.items())[: max(1, config.SCOUT_MAX_CANDIDATES)]
@@ -214,6 +299,14 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
                                         f"{res['detail']}")[:240]
                     changed = True
                     broken.append(name)
+                elif res["state"] == "model_error":
+                    # шлюз отвечает, но бесплатной модели в списке нет: провайдер жив,
+                    # не помечаем сломанным и не создаём тикет на регистрацию
+                    results[-1]["detail"] += " · бесплатной модели не нашлось"
+                    if existing is not None:
+                        existing["note"] = (f"проверка {time.strftime('%d.%m.%Y')}: "
+                                            f"{res['detail']}")[:240]
+                        changed = True
                 elif res["state"] == "needs_key" and not keys:
                     if meta.get("card_required") or meta.get("no_ticket"):
                         # сервис просит карту — бесплатно им не воспользоваться, не тревожим владельца
@@ -222,6 +315,37 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
                         ticket = await _ticket(name, meta)
                         if ticket:
                             tickets.append(ticket)
+
+            # ---- поиск НОВЫХ провайдеров (разведчик 2.0) ----
+            # Каталог — только сид-список. Модель предлагает кандидатов из веба, каждый
+            # адрес проходит ту же живую проверку; ошибки поиска не ломают проверку каталога.
+            if config.SCOUT_DISCOVERY_ENABLED and config.WEB_TOOLS_ENABLED and router is not None:
+                try:
+                    disc = await discover.run(router, client, probe)
+                except Exception as e:
+                    log.warning("поиск новых провайдеров не удался: %s", e)
+                    disc = {}
+                for cand in disc.get("candidates") or []:
+                    results.append({"name": cand["name"], "title": cand["title"],
+                                    "state": cand["state"], "latency": 0,
+                                    "detail": f"поиск · {cand['detail']}"})
+                for item in disc.get("verified") or []:
+                    name, meta, res = item["name"], item["meta"], item["probe"]
+                    if res["state"] == "ok":
+                        _add_provider(reg, name, meta, res)
+                        added.append(name)
+                        changed = True
+                    elif meta.get("card_required"):
+                        continue  # без карты не воспользоваться — владельца не тревожим
+                    else:
+                        ticket = await _ticket(name, meta)
+                        if ticket:
+                            tickets.append(ticket)
+                found_names = [i["name"] for i in disc.get("verified") or []]
+                if disc.get("message"):
+                    log.info("разведка, поиск новых: %s", disc["message"])
+                if disc.get("status") not in ("ok", "disabled"):
+                    disc_note = str(disc.get("message") or "")
         finally:
             if own_client:
                 await client.aclose()
@@ -237,7 +361,9 @@ async def run_once(router=None, client: Optional[httpx.AsyncClient] = None,
                     log.warning("не удалось сверить модели после разведки", exc_info=True)
 
         message = (f"проверено {len(results)}, новых провайдеров {len(added)}, "
-                   f"задач {len(tickets)}" + (f", сломалось {len(broken)}" if broken else ""))
+                   f"задач {len(tickets)}" + (f", сломалось {len(broken)}" if broken else "")
+                   + (f", найдено поиском {len(found_names)}" if found_names else "")
+                   + (f" · {disc_note}" if disc_note else ""))
         STATE.update(status="idle", message=message, finished=time.time(),
                      added=added, tickets=tickets, broken=broken, results=results)
 

@@ -87,4 +87,16 @@ CATALOG: dict[str, dict] = {
         "model": "gpt-oss-20b", "anonymous": True,
         "note": "без ключа: 2 запроса в минуту на модель с одного IP",
     },
+    # Шлюз на сотни моделей: автопоиск взял бы первые из /models (платные).
+    # Поэтому только вручную, с явными ID нулевых маршрутов (суффикс -free).
+    "vercel": {
+        "title": "Vercel AI Gateway", "base_url": "https://ai-gateway.vercel.sh/v1",
+        "model": "nvidia/nemotron-3.5-lightning-free", "anonymous": False,
+        "card_required": True, "no_ticket": True,
+        "signup_url": "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys",
+        "steps": ["Создать ключ AI Gateway в панели Vercel", "Включить провайдера вручную",
+                  "Прислать ключ в панели «Нейросети»"],
+        "note": "только вручную: $0-модели с суффиксом -free и $5/мес; "
+                "free tier требует карту, лимиты не публикуются",
+    },
 }

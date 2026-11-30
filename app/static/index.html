@@ -148,7 +148,7 @@ textarea{resize:vertical;min-height:70px}
         <div class="muted small" id="scoutState"></div>
         <div id="scoutResults"></div>
         <div id="scoutTickets"></div>
-        <p class="muted small" style="margin-bottom:0">Раз в несколько часов платформа сама проверяет каталог бесплатных OpenAI-совместимых API: рабочие без ключа подключает, а где нужна регистрация — создаёт задачу с ссылкой и шагами.</p>
+        <p class="muted small" style="margin-bottom:0">Раз в несколько часов платформа сама проверяет каталог бесплатных OpenAI-совместимых API и ищет в интернете новые сервисы: рабочие без ключа подключает, а где нужна регистрация — создаёт задачу с одной ссылкой и шагами. Аккаунты не регистрируются автоматически: это нарушает правила провайдеров.</p>
       </div>
       <div class="section row between"><h2 style="margin:0">Порядок моделей по ролям</h2><button class="btn primary" id="saveRoutes" disabled>Сохранить порядок</button></div>
       <p class="muted small">Сверху — приоритетные. Если модель занята или упёрлась в лимит, запрос уходит к следующей. «Сильные» — CEO, CTO и QA; «Код» — разработчик; «Быстрые» — аналитик и маркетолог.</p>
@@ -515,7 +515,7 @@ $('#pfBtn').onclick = async () => {
 async function loadScout(){
   let s; try{ s = await api('/api/scout'); }catch(e){ return; }
   $('#scoutState').textContent = s.enabled
-    ? `[${s.status}] ${s.message || 'ещё не запускалась'}`
+    ? `[${s.status}] ${s.message || 'ещё не запускалась'} · поиск новых: ${s.discovery ? 'вкл' : 'выкл'}`
     : 'выключена (SCOUT_ENABLED=0)';
   const r = s.results || [];
   $('#scoutResults').innerHTML = r.length

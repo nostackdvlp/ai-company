@@ -65,6 +65,15 @@
       "enabled": true,
       "note": "10 000 «нейронов»/день бесплатно; нужны токен и CLOUDFLARE_ACCOUNT_ID"
     },
+    "vercel": {
+      "title": "Vercel AI Gateway",
+      "base_url": "https://ai-gateway.vercel.sh/v1",
+      "key_env": "VERCEL_AI_GATEWAY_API_KEY",
+      "min_interval": 2.0,
+      "max_concurrent": 2,
+      "enabled": true,
+      "note": "$0-маршруты -free + $5/мес; free tier требует карту, лимиты не публикуются; включать вручную после проверки ключа"
+    },
     "zai": {
       "title": "Z.ai (GLM)",
       "base_url": "https://api.z.ai/api/paas/v4",
@@ -127,7 +136,9 @@
       "ovh:gpt-oss-120b",
       "kilo:nvidia/nemotron-3-ultra-550b-a55b:free",
       "gemini:gemini-flash-latest",
-      "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free"
+      "openrouter:nvidia/nemotron-3-ultra-550b-a55b:free",
+      "vercel:nvidia/nemotron-3.5-lightning-free",
+      "vercel:recursive/flint-v1.0"
     ],
     "fast": [
       "nvidia:nvidia/nemotron-3-ultra-550b-a55b",
@@ -140,7 +151,9 @@
       "ovh:gpt-oss-20b",
       "pollinations:openai/gpt-oss-20b",
       "gemini:gemini-flash-lite-latest",
-      "openrouter:google/gemma-4-31b-it:free"
+      "openrouter:google/gemma-4-31b-it:free",
+      "vercel:nvidia/nemotron-3.5-lightning-free",
+      "vercel:recursive/flint-v1.0"
     ]
   }
 }

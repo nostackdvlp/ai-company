@@ -19,7 +19,7 @@ import socket
 import time
 from pathlib import Path
 from typing import Optional
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, quote_plus, unquote, urlparse
 
 import httpx
 
@@ -50,7 +50,9 @@ async def web_search(query: str, max_results: int = 8) -> str:
     if not query:
         return "Ошибка: пустой запрос."
     errors = []
-    for engine in (_searxng, _ddg_html, _ddg_lite):
+    # Порядок = качество выдачи. Прямой DuckDuckGo с серверных IP отдаёт 202 (антибот),
+    # поэтому он ходит через прокси Jina, а последним страхует независимый индекс Marginalia.
+    for engine in (_searxng, _jina_ddg, _marginalia):
         try:
             results = await engine(query, max_results)
         except Exception as e:  # пробуем следующий поисковик
@@ -83,39 +85,52 @@ def _unwrap_ddg(href: str) -> str:
     return href
 
 
-async def _ddg_html(query: str, n: int) -> list:
-    from lxml import html as lh
-    r = await _http().post("https://html.duckduckgo.com/html/", data={"q": query, "kl": "ru-ru"})
-    if r.status_code != 200:
-        raise RuntimeError(f"HTTP {r.status_code}")
-    doc = lh.fromstring(r.text)
-    out = []
-    for res in doc.cssselect("div.result"):
-        a = res.cssselect("a.result__a")
-        if not a:
-            continue
-        url = _unwrap_ddg(a[0].get("href", ""))
-        if "duckduckgo.com/y.js" in url:  # реклама
-            continue
-        snip = res.cssselect(".result__snippet")
-        out.append((a[0].text_content().strip(), url, snip[0].text_content().strip()[:300] if snip else ""))
-    return out[:n]
+def _md_text(block: str, limit: int = 300) -> str:
+    """Сниппет из markdown-блока: без картинок, ссылок и разметки."""
+    txt = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", block)
+    txt = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", txt)
+    txt = txt.replace("**", " ").replace("__", " ")
+    return re.sub(r"\s+", " ", txt).strip()[:limit]
 
 
-async def _ddg_lite(query: str, n: int) -> list:
-    from lxml import html as lh
-    r = await _http().get("https://lite.duckduckgo.com/lite/", params={"q": query, "kl": "ru-ru"})
+async def _jina_ddg(query: str, n: int) -> list:
+    """DuckDuckGo через Jina Reader.
+
+    Прямой запрос к duckduckgo.com с этого адреса возвращает 202 (антибот-заглушка),
+    а Jina забирает страницу со своей стороны и отдаёт markdown с готовыми результатами.
+    """
+    target = "https://html.duckduckgo.com/html/?q=" + quote_plus(query)
+    r = await _http().get("https://r.jina.ai/" + target, headers={"Accept": "text/plain"})
     if r.status_code != 200:
         raise RuntimeError(f"HTTP {r.status_code}")
-    doc = lh.fromstring(r.text)
-    links = doc.cssselect("a.result-link")
-    snippets = doc.cssselect("td.result-snippet")
+    out, seen = [], set()
+    # каждый результат — заголовок второго уровня со ссылкой, дальше сниппет
+    for m in re.finditer(r"^## \[(.+?)\]\((https?://[^)\s]+)\)(.*?)(?=^## |\Z)",
+                         r.text, re.M | re.S):
+        url = _unwrap_ddg(m.group(2)).strip()
+        if not url.startswith("http") or "duckduckgo.com" in url or url in seen:
+            continue
+        seen.add(url)
+        out.append((m.group(1).strip(), url, _md_text(m.group(3))))
+        if len(out) >= n:
+            break
+    return out
+
+
+async def _marginalia(query: str, n: int) -> list:
+    """Публичный JSON API Marginalia Search: независимый индекс, без ключа и без капчи."""
+    r = await _http().get(f"https://api.marginalia.nu/public/search/{quote(query, safe='')}",
+                          params={"count": max(5, n)}, timeout=40)
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}")
     out = []
-    for i, a in enumerate(links):
-        url = _unwrap_ddg(a.get("href", ""))
-        snip = snippets[i].text_content().strip()[:300] if i < len(snippets) else ""
-        out.append((a.text_content().strip(), url, snip))
-    return out[:n]
+    for item in (r.json().get("results") or [])[:n]:
+        url = str(item.get("url") or "")
+        if not url.startswith("http"):
+            continue
+        out.append((str(item.get("title") or url)[:200], url,
+                    str(item.get("description") or "")[:300]))
+    return out
 
 
 # ---------- чтение страниц ----------
@@ -131,6 +146,14 @@ def _is_public_host(host: str) -> bool:
                 or ip.is_unspecified:
             return False
     return True
+
+
+async def is_public_url(url: str) -> bool:
+    """Публичный ли адрес: пригодится для адресов, которые предложила модель."""
+    host = urlparse(str(url or "")).hostname or ""
+    if not host:
+        return False
+    return await asyncio.to_thread(_is_public_host, host)
 
 
 async def fetch_url(url: str) -> str:
