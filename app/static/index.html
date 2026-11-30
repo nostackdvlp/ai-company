@@ -395,9 +395,10 @@ function routeState(spec){
   const rs = d.routes.filter(r => r.provider===prov && r.model===model);
   if (!rs.length) return {cls:'', html:'<span class="badge">нет ключа</span>'};
   const cd = rs.filter(r => r.state==='cooldown'); const busy = rs.some(r => r.state==='busy');
+  const q = rs.find(r => r.state==='quarantined');
   const ok = rs.reduce((a,r)=>a+r.ok,0), fail = rs.reduce((a,r)=>a+r.failed,0);
   const err = rs.map(r=>r.last_error).filter(Boolean)[0];
-  let b = cd.length===rs.length ? `<span class="badge b-cooldown" title="${esc(err||'')}">пауза ${dur(Math.min(...cd.map(r=>r.cooldown_left)))}</span>` : busy ? '<span class="badge b-busy">занята</span>' : '<span class="badge b-ok">готова</span>';
+  let b = q ? `<span class="badge b-cancelled" title="${esc(q.last_error||'провайдер не отвечает')}">выведена из тиров</span>` : cd.length===rs.length ? `<span class="badge b-cooldown" title="${esc(err||'')}">пауза ${dur(Math.min(...cd.map(r=>r.cooldown_left)))}</span>` : busy ? '<span class="badge b-busy">занята</span>' : '<span class="badge b-ok">готова</span>';
   return {cls:'', html:`${b}<span class="small muted" title="успешно / ошибок с запуска">${ok}/${fail}</span>`};
 }
 function renderTiers(){

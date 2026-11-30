@@ -20,7 +20,8 @@ async def main() -> None:
     router = Router.from_config()
     await router.validate_models()
     orchestrator = Orchestrator(router)
-    jobs = [asyncio.create_task(orchestrator.run_forever())]
+    jobs = [asyncio.create_task(orchestrator.run_forever()),
+            asyncio.create_task(router.quarantine_watchdog())]
     sandbox = await tools.sandbox_status(force=True)
     log.info("Инструменты: интернет — %s, запуск кода — %s",
              "вкл" if config.WEB_TOOLS_ENABLED else "выкл",

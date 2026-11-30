@@ -110,6 +110,10 @@ class Route:
     ok: int = 0
     failed: int = 0
     retry_max_tokens: int = 0  # сколько вывода влезает — подсказка после ответа 413
+    hard_fails: int = 0        # ошибки провайдера подряд (402/404/5xx) — считаются до вывода из тиров
+    quarantined: bool = False  # выведен из тиров до успешной пробной проверки
+    quarantine_until: float = 0.0
+    probe_tries: int = 0       # сколько раз сторожа пытались вернуть маршрут (растёт пауза)
 
     @property
     def provider(self) -> str:
@@ -241,7 +245,8 @@ class Router:
                         return await self._call(route, retry_messages, max_tokens=budget)
                     except _RouteError as e2:
                         errors.append(f"{route.key} (повтор): {e2}")
-        soonest = min((r.cooldown_until for r in routes), default=time.time() + 600)
+        soonest = min((max(r.cooldown_until, r.quarantine_until) for r in routes),
+                      default=time.time() + 600)
         raise LLMUnavailable(max(soonest, time.time() + 30), "; ".join(errors)[-1500:])
 
     async def _wait_turn(self, lane: Lane) -> None:
@@ -283,7 +288,7 @@ class Router:
         при равенстве — та, что дольше всех не получала работу (круговой обход).
         Так несколько задач действительно выполняются разными моделями одновременно.
         """
-        ready = [r for r in routes if r.cooldown_until <= now]
+        ready = [r for r in routes if not r.quarantined and r.cooldown_until <= now]
         free = [r for r in ready if r.lane.inflight < r.lane.max_concurrent]
         busy = [r for r in ready if r not in free]
 
@@ -298,6 +303,71 @@ class Router:
         route.cooldown_until = time.time() + pause
         route.last_error = error[:300]
         route.failed += 1
+
+    def _hard_fail(self, route: Route) -> None:
+        """Считает ошибки провайдера подряд и выводит маршрут из тиров после порога.
+
+        Пауза перед проверкой растёт вдвое с каждой неудачной попыткой вернуть маршрут,
+        поэтому мёртвый провайдер не дёргается вхолостую, а оживший возвращается сам.
+        """
+        if not config.ROUTE_QUARANTINE_ENABLED:
+            return
+        route.hard_fails += 1
+        if route.hard_fails < config.ROUTE_QUARANTINE_AFTER:
+            return
+        pause = min(config.ROUTE_PROBE_SEC * (2 ** route.probe_tries), config.ROUTE_PROBE_MAX_SEC)
+        route.probe_tries += 1
+        route.quarantined = True
+        route.quarantine_until = time.time() + pause
+        log.warning("маршрут %s выведен из тиров на %s с: %s", route.key, int(pause),
+                    route.last_error)
+
+    def _restore(self, route: Route) -> None:
+        route.quarantined = False
+        route.quarantine_until = 0.0
+        route.hard_fails = 0
+        route.probe_tries = 0
+        route.last_error = ""
+
+    async def _probe_route(self, route: Route) -> bool:
+        """Короткий живой запрос к модели, выведенной из тиров."""
+        lane = route.lane
+        client = await self._client()
+        try:
+            resp = await client.post(
+                f"{lane.base_url}/chat/completions",
+                json={"model": route.model, "max_tokens": 8, "temperature": 0,
+                      "messages": [{"role": "user", "content": "ping"}]},
+                headers=_auth(lane), timeout=30)
+        except httpx.HTTPError as e:
+            route.last_error = f"проверка: {type(e).__name__}"
+            return False
+        if resp.status_code != 200:
+            route.last_error = f"проверка: HTTP {resp.status_code} {resp.text[:120]}"
+            return False
+        return True
+
+    async def quarantine_watchdog(self) -> None:
+        """Фоновый сторож: пробует выведенные маршруты и возвращает те, что ожили."""
+        if not config.ROUTE_QUARANTINE_ENABLED:
+            return
+        while True:
+            await asyncio.sleep(max(10, config.ROUTE_QUARANTINE_CHECK))
+            try:
+                now = time.time()
+                due = [r for r in list(self.all_routes.values())
+                       if r.quarantined and r.quarantine_until <= now and not r.lane.inflight][:8]
+                for route in due:
+                    if await self._probe_route(route):
+                        self._restore(route)
+                        log.info("маршрут %s снова в работе", route.key)
+                    else:
+                        pause = min(config.ROUTE_PROBE_SEC * (2 ** route.probe_tries),
+                                    config.ROUTE_PROBE_MAX_SEC)
+                        route.probe_tries += 1
+                        route.quarantine_until = time.time() + pause
+            except Exception:
+                log.warning("проверка выведенных маршрутов не удалась", exc_info=True)
 
     async def _call(self, route: Route, messages: list[dict], max_tokens: Optional[int] = None) -> str:
         lane = route.lane
@@ -400,6 +470,9 @@ class Router:
             route.ok += 1
             route.last_error = ""
             route.retry_max_tokens = 0
+            route.hard_fails = 0
+            if route.quarantined:
+                self._restore(route)
             return text
 
         body = resp.text[:800]
@@ -412,8 +485,12 @@ class Router:
             self._fail(route, max(pause, 20), f"лимит (429), пауза {int(pause)} с")
         elif status in (401, 403):
             self._fail(route, 3600, f"ключ не принят ({status})")
+        elif status == 402:
+            self._fail(route, 900, f"нужна оплата (402): {body[:150]}")
+            self._hard_fail(route)
         elif status == 404:
             self._fail(route, 6 * 3600, f"модель не найдена (404): {body[:150]}")
+            self._hard_fail(route)
         elif status in (400, 413, 422):
             if _tool_call_rejected(body):
                 # не постоянная ошибка маршрута — короткая пауза, повтор делает chat()
@@ -424,6 +501,9 @@ class Router:
                 self._fail(route, 120, f"запрос слишком большой ({status}): {body[:150]}")
             else:
                 self._fail(route, 30 * 60, f"запрос отклонён ({status}): {body[:150]}")
+        elif status >= 500:
+            self._fail(route, 180, f"ошибка сервера {status}: {body[:150]}")
+            self._hard_fail(route)
         else:
             self._fail(route, 120, f"ошибка сервера {status}")
         raise _RouteError(route.last_error)
@@ -435,15 +515,24 @@ class Router:
         tiers_of: dict[str, list[str]] = {}
         for tier, lst in self.routes.items():
             for r in lst:
+                if r.quarantined:  # выведен из тиров — в панели не показываем как рабочий
+                    continue
                 tiers_of.setdefault(r.key, []).append(tier)
         routes = []
         for key, r in self.all_routes.items():
+            if r.quarantined:
+                state = "quarantined"
+            elif r.cooldown_until > now:
+                state = "cooldown"
+            else:
+                state = "busy" if r.lane.inflight else "ok"
             routes.append({
                 "key": key, "provider": r.provider, "lane": r.lane.name, "model": r.model,
                 "tiers": tiers_of.get(key, []),
-                "state": "cooldown" if r.cooldown_until > now else ("busy" if r.lane.inflight else "ok"),
-                "cooldown_left": max(0, int(r.cooldown_until - now)),
+                "state": state,
+                "cooldown_left": max(0, int(max(r.cooldown_until, r.quarantine_until) - now)),
                 "last_error": r.last_error, "ok": r.ok, "failed": r.failed,
+                "quarantined": r.quarantined,
             })
         provs = []
         for name, p in self.registry.get("providers", {}).items():

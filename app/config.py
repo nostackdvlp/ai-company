@@ -122,6 +122,16 @@ SCOUT_FIRST_DELAY = _int("SCOUT_FIRST_DELAY", 180)  # первый запуск 
 SCOUT_MAX_CANDIDATES = _int("SCOUT_MAX_CANDIDATES", 12)
 SCOUT_TIMEOUT = _int("SCOUT_TIMEOUT", 45)
 
+# Авто-вывод мёртвых маршрутов: после N подряд ошибок провайдера (402 — оплата,
+# 404 — модель, 5xx — сервер) маршрут убирается из тиров, а фоновый сторож пробует
+# его коротким запросом и возвращает в работу, когда провайдер снова отвечает.
+ROUTE_QUARANTINE_ENABLED = _bool("ROUTE_QUARANTINE_ENABLED", True)
+ROUTE_QUARANTINE_AFTER = _int("ROUTE_QUARANTINE_AFTER", 3)      # ошибок подряд до вывода
+ROUTE_PROBE_SEC = _int("ROUTE_PROBE_SEC", 600)                 # первая пауза перед проверкой
+ROUTE_PROBE_MAX_SEC = _int("ROUTE_PROBE_MAX_SEC", 6 * 3600)    # потолок паузы (дальше — раз в 6 ч)
+ROUTE_QUARANTINE_CHECK = _int("ROUTE_QUARANTINE_CHECK", 60)    # как часто сторож проверяет очередь
+
+
 # Сколько задач команда выполняет одновременно (распределяются по разным провайдерам)
 MAX_PARALLEL_TASKS = _int("MAX_PARALLEL_TASKS", 4)
 
