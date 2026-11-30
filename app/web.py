@@ -17,7 +17,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import actions, config, db, providers, storage, tools
+from . import actions, config, db, providers, selfdev, storage, tools
 from .agents import ROLES
 from .orchestrator import Orchestrator, _list_files, _project_dir
 
@@ -79,7 +79,9 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def index():
-        return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"))
+        # no-store: после деплоя панель не должна показывать старый интерфейс из кэша
+        return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"),
+                            headers={"Cache-Control": "no-store"})
 
     # ---------- обзор ----------
 
@@ -119,6 +121,31 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
     @app.post("/api/projects")
     async def create_project(body: GoalIn):
         pid = await actions.create_project(body.goal, source="web")
+        return {"id": pid}
+
+    # ---------- развитие самой платформы ----------
+
+    @app.get("/api/platform")
+    async def platform_status():
+        if not config.SELFDEV_ENABLED:
+            return {"enabled": False, "reason": "доступ к коду платформы выключен (SELFDEV_ENABLED=0)"}
+        try:
+            selfdev.ensure_copy()
+            changed = selfdev.changed_files()
+            return {"enabled": True, "source": str(selfdev.source_root()),
+                    "workdir": str(selfdev.work_dir()), "files": len(selfdev.list_files()),
+                    "changed": changed, "tools": list(selfdev.TOOLS)}
+        except Exception as e:
+            return {"enabled": False, "reason": f"{type(e).__name__}: {e}"}
+
+    @app.post("/api/projects/platform")
+    async def create_platform_project(body: GoalIn):
+        if not config.SELFDEV_ENABLED:
+            raise HTTPException(400, "доступ к коду платформы выключен (SELFDEV_ENABLED=0)")
+        goal = body.goal.strip()
+        if len(goal) < 10:
+            raise ValueError("Опишите, что улучшить в платформе, подробнее")
+        pid = await actions.create_project(selfdev.TAG + goal, source="web (платформа)")
         return {"id": pid}
 
     @app.get("/api/projects/{pid}")

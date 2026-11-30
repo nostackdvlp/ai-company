@@ -94,6 +94,12 @@ WEB_TOOLS_ENABLED = _bool("WEB_TOOLS_ENABLED", True)    # поиск и чтен
 CODE_EXEC_ENABLED = _bool("CODE_EXEC_ENABLED", True)    # запуск кода в Docker-песочнице
 MAX_TOOL_STEPS = _int("MAX_TOOL_STEPS", 8)              # вызовов инструментов на одну задачу
 
+# Доступ агентов к исходному коду платформы (проекты с пометкой «[платформа] …»).
+# Агенты работают с копией кода и собирают патч — прод не меняется сам.
+SELFDEV_ENABLED = _bool("SELFDEV_ENABLED", True)
+SELFDEV_SOURCE = _env("SELFDEV_SOURCE")  # откуда копировать код; по умолчанию — папка приложения
+SELFDEV_MAX_FILE_KB = _int("SELFDEV_MAX_FILE_KB", 200)
+
 # Сколько задач команда выполняет одновременно (распределяются по разным провайдерам)
 MAX_PARALLEL_TASKS = _int("MAX_PARALLEL_TASKS", 4)
 

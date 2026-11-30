@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, db, tools
+from . import config, db, selfdev, tools
 from .agents import CEO_PLAN_PROMPT, CEO_REPORT_PROMPT, QA_REVIEW_PROMPT, ROLES, tools_prompt
 from .llm import LLMUnavailable, Router, complete_json, parse_json
 
@@ -170,19 +170,22 @@ class Orchestrator:
 
     # ---------- агент с инструментами ----------
 
-    async def _available_tools(self, wanted) -> list[str]:
+    async def _available_tools(self, wanted, platform: bool = False) -> list[str]:
         allowed = []
         for t in wanted:
             if t in ("search", "fetch") and config.WEB_TOOLS_ENABLED:
                 allowed.append(t)
             elif t in ("write", "run") and config.CODE_EXEC_ENABLED and (await tools.sandbox_status())["ok"]:
                 allowed.append(t)
+            elif t in selfdev.TOOLS and platform and config.SELFDEV_ENABLED:
+                allowed.append(t)  # доступ к коду платформы не требует Docker
         return allowed
 
     async def _agent(self, pid: int, tier: str, system: str, user: str, wanted=(),
-                     job_key: str = "", task_id=None, actor: str = "") -> dict:
+                     job_key: str = "", task_id=None, actor: str = "",
+                     platform: bool = False) -> dict:
         """Цикл «подумал → вызвал инструмент → получил результат → …» до итогового JSON."""
-        allowed = await self._available_tools(wanted)
+        allowed = await self._available_tools(wanted, platform)
         if allowed:
             system = system + "\n\n" + tools_prompt(allowed, config.MAX_TOOL_STEPS)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -206,7 +209,7 @@ class Orchestrator:
                 return obj
             if action in allowed and steps < config.MAX_TOOL_STEPS:
                 steps += 1
-                observation = await self._tool(pid, action, obj, job_key)
+                observation = await self._tool(pid, action, obj, job_key, platform)
                 await db.log_event(pid, actor or "agent", "tool",
                                    f"{action}: {_tool_arg(action, obj)}", task_id=task_id)
                 left = config.MAX_TOOL_STEPS - steps
@@ -226,7 +229,8 @@ class Orchestrator:
                          {"role": "user", "content": f"Инструмент «{action}» недоступен. Дай итоговый ответ "
                                                      "в требуемом формате, без поля action."}]
 
-    async def _tool(self, pid: int, action: str, obj: dict, job_key: str) -> str:
+    async def _tool(self, pid: int, action: str, obj: dict, job_key: str,
+                    platform: bool = False) -> str:
         if job_key in self.job_info:
             self.job_info[job_key]["tool"] = f"{action}: {_tool_arg(action, obj)}"[:120]
         try:
@@ -240,6 +244,14 @@ class Orchestrator:
             if action == "run":
                 return await tools.run_code(_project_dir(pid), command=str(obj.get("command") or ""),
                                             code=str(obj.get("code") or ""), timeout=obj.get("timeout") or 60)
+            if action in selfdev.TOOLS and platform:
+                if action == "code_list":
+                    return selfdev.file_tree()
+                if action == "code_read":
+                    return selfdev.read_file(str(obj.get("path") or ""))
+                if action == "code_write":
+                    return selfdev.write_file(str(obj.get("path") or ""), str(obj.get("content") or ""))
+                return selfdev.diff_text() or "Изменений в коде платформы пока нет."
         except Exception as e:
             return f"Ошибка инструмента: {type(e).__name__}: {e}"
         finally:
@@ -293,11 +305,14 @@ class Orchestrator:
 
     async def execute_task(self, p: dict, t: dict, by_seq: dict) -> None:
         pid, role = p["id"], ROLES[t["assignee"]]
+        platform = selfdev.is_platform(p["goal"])
+        own_code = selfdev.TOOLS if platform and role.key in ("cto", "developer", "qa") else ()
         await db.update_task(t["id"], status="running")
         user = _task_context(p, t, by_seq)
         try:
-            out = await self._agent(pid, role.tier, role.system_prompt(), user, role.tools,
-                                    job_key=f"task:{t['id']}", task_id=t["id"], actor=role.key)
+            out = await self._agent(pid, role.tier, role.system_prompt(), user, tuple(role.tools) + own_code,
+                                    job_key=f"task:{t['id']}", task_id=t["id"], actor=role.key,
+                                    platform=platform)
             result = str(out.get("result") or "").strip()
             if not result:
                 raise ValueError("пустой результат")
@@ -317,6 +332,7 @@ class Orchestrator:
 
     async def review_task(self, p: dict, t: dict) -> None:
         pid = p["id"]
+        platform = selfdev.is_platform(p["goal"])
         t = await db.get_task(t["id"]) or t  # свежий результат
         user = (
             f"Цель проекта: {p['goal']}\n\nЗадача №{t['seq']}: {t['title']}\n"
@@ -326,9 +342,15 @@ class Orchestrator:
         )
         if t["review_notes"]:
             user += f"\n\nПредыдущие замечания QA (проверь, исправлены ли):\n{t['review_notes']}"
+        if platform:
+            user += ("\n\nЭто задача по развитию самой платформы. Проверь патч изменений кода: "
+                     "полнота, ошибки, совместимость со стилем проекта, безопасность.\n"
+                     f"Патч:\n{selfdev.diff_text()[:FILES_LIMIT * 2]}")
         try:
-            out = await self._agent(pid, "strong", QA_REVIEW_PROMPT, user, ("run",),
-                                    job_key=f"task:{t['id']}", task_id=t["id"], actor="qa")
+            out = await self._agent(pid, "strong", QA_REVIEW_PROMPT, user,
+                                    ("run",) + (selfdev.TOOLS if platform else ()),
+                                    job_key=f"task:{t['id']}", task_id=t["id"], actor="qa",
+                                    platform=platform)
         except ValueError as e:
             await self._task_error(p, t, f"QA: {e}", back_to="review")
             return
@@ -369,6 +391,19 @@ class Orchestrator:
                              f"{t['result'][:3000]}")
         files = _list_files(pid)
         parts.append("Созданные файлы: " + (", ".join(files) if files else "нет"))
+        if selfdev.is_platform(p["goal"]):
+            try:
+                changed = selfdev.changed_files()
+                patch = selfdev.diff_text()
+                if patch:
+                    (_project_dir(pid) / "PLATFORM.patch").write_text(patch, encoding="utf-8")
+                    await db.save_file(pid, "PLATFORM.patch", patch)
+                    parts.append("Изменения кода платформы:\n" + "\n".join(
+                        f"- {c['path']} (+{c['added']}/-{c['removed']})" for c in changed))
+                    parts.append("Патч сохранён в файле PLATFORM.patch проекта: применить командой "
+                                 "`git apply PLATFORM.patch` и перезапустить сервис.")
+            except Exception as e:
+                log.warning("не удалось собрать патч платформы: %s", e)
         try:
             out = await self._llm(pid, "strong", CEO_REPORT_PROMPT, "\n\n".join(parts))
             report = str(out.get("report") or "").strip()
@@ -453,7 +488,28 @@ def _task_context(p: dict, t: dict, by_seq: dict) -> str:
     if t["review_notes"]:
         parts.append(f"\nПредыдущий вариант:\n{t['result'][:RESULT_LIMIT]}\n\n"
                      f"Замечания QA, которые нужно исправить:\n{t['review_notes']}")
+    if selfdev.is_platform(p["goal"]):
+        parts.append(_platform_brief())
     return "\n".join(parts)
+
+
+def _platform_brief() -> str:
+    """Контекст для задач по развитию самой платформы: где код и как его менять."""
+    try:
+        tree = selfdev.file_tree()
+    except Exception as e:
+        return f"\n\nКод платформы сейчас недоступен: {e}"
+    return (
+        "\n\nЭТО ЗАДАЧА ПО РАЗВИТИЮ САМОЙ ПЛАТФОРМЫ. Ниже — копия её исходного кода; "
+        "работающий сервис не затрагивается, в конце проекта будет собран патч.\n"
+        "Инструменты: code_list — список файлов, code_read — прочитать файл, "
+        "code_write — записать файл целиком, code_diff — показать накопленные изменения.\n"
+        "Правила: сначала прочитай файл и его соседей, потом меняй целиком, без «остальное без изменений»; "
+        "сохраняй стиль, импорты и структуру проекта; не трогай .env, ключи, базу и данные; "
+        "новая функциональность должна быть выключена по умолчанию или безопасна без дополнительных настроек; "
+        "в конце вызови code_diff и проверь, что патч ровно соответствует задаче.\n"
+        f"Файлы исходного кода платформы:\n{tree}")
+
 
 
 def _project_dir(pid: int) -> Path:

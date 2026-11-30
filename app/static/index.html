@@ -115,6 +115,7 @@ textarea{resize:vertical;min-height:70px}
     <div class="logo"><span>AI</span>Компания</div>
     <nav>
       <button data-tab="projects" class="active">Проекты</button>
+      <button data-tab="platform">Платформа</button>
       <button data-tab="models">Нейросети</button>
       <button data-tab="settings">Настройки</button>
     </nav>
@@ -145,6 +146,24 @@ textarea{resize:vertical;min-height:70px}
       <p class="muted small">Сверху — приоритетные. Если модель занята или упёрлась в лимит, запрос уходит к следующей. «Сильные» — CEO, CTO и QA; «Код» — разработчик; «Быстрые» — аналитик и маркетолог.</p>
       <div class="tiers" id="tiers"></div>
       <div class="section card"><h2>Расход за 24 часа</h2><div id="usage"></div></div>
+    </section>
+
+    <section id="tab-platform" hidden>
+      <div class="row between"><h1>Улучшение платформы</h1><span class="badge" id="pfState">проверяю…</span></div>
+      <div class="newgoal">
+        <div style="flex:1">
+          <h2>Что улучшить в самой платформе</h2>
+          <textarea id="pfGoal" placeholder="Например: добавь фонового агента, который ищет бесплатные OpenAI-совместимые провайдеры, проверяет их живым запросом и подключает к маршрутам"></textarea>
+        </div>
+        <button class="btn primary" id="pfBtn">Поставить задачу</button>
+      </div>
+      <div class="card">
+        <h2>Исходный код</h2>
+        <div class="muted small" id="pfInfo"></div>
+        <div class="section" id="pfChanged"></div>
+        <p class="muted small">Агенты работают с копией кода в рабочей папке: работающий сервис не меняется. В конце проекта собирается файл <b>PLATFORM.patch</b> — примените его командой <code>git apply PLATFORM.patch</code> и перезапустите сервис.</p>
+      </div>
+      <div class="card section"><h2>Проекты по платформе</h2><div id="pfProjects"></div></div>
     </section>
 
     <section id="tab-settings" hidden>
@@ -205,7 +224,7 @@ $('#modal').addEventListener('click', e => { if (e.target.id==='modal') closeMod
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   S.tab = b.dataset.tab;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x===b));
-  ['projects','models','settings'].forEach(t => $('#tab-'+t).hidden = t!==S.tab);
+  ['projects','platform','models','settings'].forEach(t => $('#tab-'+t).hidden = t!==S.tab);
   refresh(true);
 });
 
@@ -385,6 +404,43 @@ async function saveProv(){
   try{ const r = await api('/api/providers',{method:'POST',body:JSON.stringify(body)}); closeModal(); toast(r.message+'. Теперь добавьте его модели в порядок по ролям.'); loadProviders(); }catch(e){ toast(e.message); }
 }
 
+// ---------- платформа ----------
+function openProject(id){
+  S.pid = id; S.tab = 'projects';
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x.dataset.tab==='projects'));
+  ['projects','platform','models','settings'].forEach(t => $('#tab-'+t).hidden = t!=='projects');
+  refresh(true);
+}
+async function loadPlatform(){
+  let st;
+  try{ st = await api('/api/platform'); }catch(e){ st = {enabled:false, reason:e.message}; }
+  $('#pfState').textContent = st.enabled ? 'доступ к коду включён' : 'доступ выключен';
+  $('#pfState').className = 'badge ' + (st.enabled ? 'b-ok' : 'b-cancelled');
+  $('#pfInfo').innerHTML = st.enabled
+    ? `Копия: <code>${esc(st.workdir)}</code> · файлов: ${st.files} · изменено: ${(st.changed||[]).length}`
+    : esc(st.reason || '');
+  const ch = st.changed || [];
+  $('#pfChanged').innerHTML = ch.length
+    ? `<table class="tbl"><tr><th>Файл</th><th class="num">+</th><th class="num">−</th></tr>${ch.map(c => `<tr><td>${esc(c.path)}</td><td class="num">${c.added}</td><td class="num">${c.removed}</td></tr>`).join('')}</table>`
+    : '<div class="muted small">Изменений в копии пока нет</div>';
+  const list = (await api('/api/projects')).filter(p => String(p.goal||'').startsWith('[платформа]'));
+  $('#pfProjects').innerHTML = list.length ? list.map(p => `
+    <div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)">
+      <span>#${p.id} ${esc(p.title || String(p.goal).replace('[платформа] ',''))} ${badge(p.status)}</span>
+      <span class="row"><a class="btn sm" onclick="openProject(${p.id})">Открыть</a>${p.status==='done' ? `<a class="btn sm" href="/api/projects/${p.id}/files/PLATFORM.patch?download=1">Патч</a>` : ''}</span>
+    </div>`).join('') : '<div class="muted small">Задач по платформе ещё не было</div>';
+}
+$('#pfBtn').onclick = async () => {
+  const goal = $('#pfGoal').value.trim(); if (!goal) return;
+  $('#pfBtn').disabled = true;
+  try{
+    const r = await api('/api/projects/platform', {method:'POST', body:JSON.stringify({goal})});
+    $('#pfGoal').value = '';
+    toast(`Проект #${r.id} создан — CEO составляет план`);
+    openProject(r.id);
+  }catch(e){ toast(e.message); } finally { $('#pfBtn').disabled = false; }
+};
+
 // ---------- настройки ----------
 async function loadSettings(){
   const s = await api('/api/settings');
@@ -402,6 +458,7 @@ async function refresh(force){
   try{
     await loadOverview();
     if (S.tab==='projects'){ await loadProjects(); await loadDetail(); }
+    if (S.tab==='platform') await loadPlatform();
     if (S.tab==='models') await loadProviders();
     if (S.tab==='settings' && force) await loadSettings();
   }catch(e){ console.error(e); }
