@@ -185,6 +185,9 @@ class Orchestrator:
         except Exception as e:
             log.exception("ошибка в работе по проекту %s", pid)
             await db.log_event(pid, "system", "error", f"{type(e).__name__}: {e}")
+            # Не повторяем неудачную единицу работы каждые две секунды: одна и та же
+            # ошибка иначе сжигает лимит обращений к нейросетям.
+            await db.update_project(pid, paused_until=time.time() + 60)
 
     async def _llm(self, pid: int, tier: str, system: str, user: str) -> dict:
         calls = await db.bump_llm_calls(pid)
@@ -659,7 +662,8 @@ def _validate_plan(plan: dict) -> list[dict]:
 # на недоступном действии, а зависящие от них задачи будут ждать впустую.
 _UNAVAILABLE = (
     # нужен человек: задача должна остановиться и ждать ответа владельца
-    ("human", ("обратн", "фидбек", "фидбэк", "опрос", "согласова", "утвержд"), "владельц"),
+    ("human", ("обратн", "фидбек", "фидбэк", "опро", "мнени", "презентац",
+               "ответ", "подтвержд"), "владельц"),
     # нужен реальный браузер: визуальная, кросс-браузерная проверка, скриншоты
     ("browser", ("браузер", "скриншот"), ""),
     # нужна отдельная тестовая среда, а у сервиса она одна
@@ -756,16 +760,27 @@ def _chain_depth(tasks: list[dict]) -> int:
 
 
 async def _report_skipped(pid: int, skipped: list) -> None:
-    """Сообщает владельцу, какие задачи сняты с плана и почему."""
+    """Сообщает владельцу, какие задачи сняты с плана и почему.
+
+    Учёт и уведомление — вспомогательные шаги: их сбой не должен отменять уже
+    готовый план, иначе проект будет перепланироваться по кругу.
+    """
     for t, reason in skipped:
-        await db.log_event(pid, "ceo", "task_skipped",
-                           f"снята задача №{t['id']} «{t['title']}»: {reason}")
-        await db.add_owner_task(kind="capability", title=f"[#{pid}] {t['title']}",
-                                steps=f"{reason}. Сделайте это сами или подтвердите, что пропускаем.")
+        try:
+            await db.log_event(pid, "ceo", "task_skipped",
+                               f"снята задача №{t['id']} «{t['title']}»: {reason}")
+            await db.add_owner_task(kind="capability", provider="",
+                                    title=f"[#{pid}] {t['title']}",
+                                    steps=f"{reason}. Сделайте это сами или подтвердите, что пропускаем.")
+        except Exception:
+            log.warning("не удалось записать снятую задачу проекта %s", pid, exc_info=True)
     names = "; ".join(f"№{t['id']} «{t['title']}»" for t, _ in skipped)
-    await db.notify(f"⚠️ Проект #{pid}: платформа не может сделать это сама — {names}. "
-                    f"Задачи сняты с плана, чтобы не блокировать остальные, и добавлены "
-                    f"в список дел владельца.", project_id=pid)
+    try:
+        await db.notify(f"⚠️ Проект #{pid}: платформа не может сделать это сама — {names}. "
+                        f"Задачи сняты с плана, чтобы не блокировать остальные, и добавлены "
+                        f"в список дел владельца.", project_id=pid)
+    except Exception:
+        log.warning("не удалось уведомить о снятых задачах проекта %s", pid, exc_info=True)
 
 
 async def _task_context(p: dict, t: dict, by_seq: dict) -> str:

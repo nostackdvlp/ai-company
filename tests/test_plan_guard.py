@@ -59,6 +59,16 @@ def test_capabilities_strip() -> None:
     assert PLAN[5]["depends_on"] == [5]
 
 
+def test_requirements_task_survives() -> None:
+    """«Согласовать требования с владельцем» — это работа аналитика, а не ожидание ответа."""
+    from app.orchestrator import _missing_capability
+    req = task(1, "Сбор требований", [],
+               "Согласовать с владельцем список требований и зафиксировать его в requirements.md.")
+    assert not _missing_capability(req, CAPS)
+    ask = task(2, "Презентация макета владельцу", [], "Показать макет и собрать обратную связь.")
+    assert _missing_capability(ask, CAPS)
+
+
 def test_human_task_by_title_only() -> None:
     from app.orchestrator import _missing_capability
     assert _missing_capability(PLAN[4], CAPS)  # «обратная связь от владельца»
@@ -168,6 +178,7 @@ def main() -> None:
     test_chain_depth()
     test_capabilities_strip()
     test_human_task_by_title_only()
+    test_requirements_task_survives()
     test_health_order()
     test_hedge_wins_with_fast_route()
     test_chat_falls_back_on_error()
