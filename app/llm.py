@@ -42,6 +42,22 @@ def _too_large(text: str) -> bool:
     return "too large" in low or "too_large" in low or "(413)" in low
 
 
+def _fit_max_tokens(body: str, messages: list[dict], cap: int) -> int:
+    """Сколько токенов вывода поместится в поминутный лимит провайдера.
+
+    Groq сам указывает в ответе «Limit 8000, Requested …» — отнимаем от лимита примерный
+    объём промпта. Если числа в ответе нет, берём общий небольшой потолок cap.
+    """
+    if not cap:
+        return 0
+    match = re.search(r"[Ll]imit[: ]+(\d+)", body)
+    if not match:
+        return cap
+    limit = int(match.group(1))
+    prompt_tokens = sum(len(str(m.get("content") or "")) for m in messages) // 4 + 200
+    return max(256, min(cap, limit - prompt_tokens))
+
+
 def _with_no_tools_hint(messages: list[dict]) -> list[dict]:
     """Копия запроса с добавленным в системное сообщение запретом на вызов инструментов."""
     out = [dict(m) for m in messages]
@@ -89,6 +105,7 @@ class Route:
     last_error: str = ""
     ok: int = 0
     failed: int = 0
+    retry_max_tokens: int = 0  # сколько вывода влезает — подсказка после ответа 413
 
     @property
     def provider(self) -> str:
@@ -215,7 +232,7 @@ class Router:
                 return await self._call(route, messages)
             except _RouteError as e:
                 errors.append(f"{route.key}: {e}")
-                for retry_messages, budget in self._salvage(str(e), messages):
+                for retry_messages, budget in self._salvage(route, str(e), messages):
                     try:
                         return await self._call(route, retry_messages, max_tokens=budget)
                     except _RouteError as e2:
@@ -236,19 +253,21 @@ class Router:
         """Сколько запросов можно отправить прямо сейчас, не дожидаясь освобождения полос."""
         return sum(max(0, lane.max_concurrent - lane.inflight) for lane in self.lanes.values())
 
-    def _salvage(self, error: str, messages: list[dict]) -> list[tuple]:
+    def _salvage(self, route: Route, error: str, messages: list[dict]) -> list[tuple]:
         """Варианты повторного запроса для ошибок, которые лечатся изменением запроса, а не паузой.
 
         Модель «вызвала» несуществующий инструмент — повторяем с запретом на вызов функций.
-        Запрос не влез в лимит провайдера (413) — повторяем с меньшим лимитом вывода.
+        Запрос не влез в лимит провайдера (413) — повторяем с меньшим лимитом вывода
+        (с учётом цифр из ответа провайдера, если он их прислал).
         """
         retries: list[tuple] = []
+        budget = route.retry_max_tokens or config.LLM_SMALL_MAX_TOKENS
         if _tool_call_rejected(error):
             retries.append((_with_no_tools_hint(messages), None))
         if _too_large(error):
-            retries.append((messages, config.LLM_SMALL_MAX_TOKENS))
+            retries.append((messages, budget))
         if _tool_call_rejected(error) and _too_large(error):
-            retries.append((_with_no_tools_hint(messages), config.LLM_SMALL_MAX_TOKENS))
+            retries.append((_with_no_tools_hint(messages), budget))
         return retries
 
     def _dispatch_order(self, routes: list[Route], now: float) -> list[Route]:
@@ -376,6 +395,7 @@ class Router:
             route.strikes = 0
             route.ok += 1
             route.last_error = ""
+            route.retry_max_tokens = 0
             return text
 
         body = resp.text[:800]
@@ -396,6 +416,7 @@ class Router:
                 self._fail(route, 180, f"модель вызвала недоступный инструмент ({status}, tool_use_failed)")
             elif _too_large(body):
                 # запрос не влез в лимит провайдера — повтор с меньшим лимитом вывода
+                route.retry_max_tokens = _fit_max_tokens(body, messages, config.LLM_SMALL_MAX_TOKENS)
                 self._fail(route, 120, f"запрос слишком большой ({status}): {body[:150]}")
             else:
                 self._fail(route, 30 * 60, f"запрос отклонён ({status}): {body[:150]}")
