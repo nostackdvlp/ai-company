@@ -112,6 +112,13 @@ GITHUB_TOKEN = _env("GITHUB_TOKEN")
 GITHUB_REPO = _env("GITHUB_REPO")                  # owner/name
 GITHUB_BASE_BRANCH = _env("GITHUB_BASE_BRANCH", "main") or "main"
 
+# Фоновый разведчик бесплатных провайдеров
+SCOUT_ENABLED = _bool("SCOUT_ENABLED", True)
+SCOUT_INTERVAL = _int("SCOUT_INTERVAL", 6 * 3600)   # как часто проверять каталог
+SCOUT_FIRST_DELAY = _int("SCOUT_FIRST_DELAY", 180)  # первый запуск после старта
+SCOUT_MAX_CANDIDATES = _int("SCOUT_MAX_CANDIDATES", 12)
+SCOUT_TIMEOUT = _int("SCOUT_TIMEOUT", 45)
+
 # Сколько задач команда выполняет одновременно (распределяются по разным провайдерам)
 MAX_PARALLEL_TASKS = _int("MAX_PARALLEL_TASKS", 4)
 

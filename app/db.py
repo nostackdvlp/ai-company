@@ -98,6 +98,20 @@ settings = Table(
     Column("value", Text),
 )
 
+# Задачи владельцу: то, что агент не может сделать сам (регистрация, ключ, оплата).
+owner_tasks = Table(
+    "owner_tasks", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("kind", String(30), default="provider_key"),
+    Column("provider", String(60), default=""),
+    Column("title", String(300), nullable=False),
+    Column("steps", Text, default=""),
+    Column("url", String(500), default=""),
+    Column("status", String(20), default="open"),
+    Column("created_at", Float, default=time.time),
+    Column("updated_at", Float, default=time.time),
+)
+
 # Файлы проектов хранятся и на диске (рабочая копия), и в базе: на серверах вроде Render
 # диск стирается при перезапуске, а база — нет.
 files = Table(
@@ -294,6 +308,31 @@ async def project_messages(pid: int, limit: int = 20) -> list[dict]:
                            .where(events.c.project_id == pid, events.c.kind == "message")
                            .order_by(events.c.id.desc()).limit(limit))
     return list(reversed(rows))
+
+
+# ---------- задачи владельцу ----------
+
+async def add_owner_task(kind: str, provider: str, title: str, steps: str = "",
+                         url: str = "") -> int:
+    now = time.time()
+    return await insert_returning_id(owner_tasks, kind=kind, provider=provider, title=title,
+                                     steps=steps, url=url, status="open",
+                                     created_at=now, updated_at=now)
+
+
+async def open_tasks(limit: int = 50) -> list[dict]:
+    return await fetch_all(select(owner_tasks).where(owner_tasks.c.status == "open")
+                           .order_by(owner_tasks.c.id.desc()).limit(limit))
+
+
+async def find_open_task(provider: str) -> Optional[dict]:
+    return await fetch_one(select(owner_tasks)
+                           .where(owner_tasks.c.provider == provider, owner_tasks.c.status == "open"))
+
+
+async def close_owner_task(tid: int) -> None:
+    await execute(update(owner_tasks).where(owner_tasks.c.id == tid)
+                  .values(status="done", updated_at=time.time()))
 
 
 async def delete_project(pid: int) -> None:

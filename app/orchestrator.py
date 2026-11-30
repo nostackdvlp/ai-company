@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, db, gitpr, safety, selfdev, tools
+from . import config, db, gitpr, safety, scout, selfdev, tools
 from .agents import CEO_PLAN_PROMPT, CEO_REPORT_PROMPT, QA_REVIEW_PROMPT, ROLES, tools_prompt
 from .llm import LLMUnavailable, Router, complete_json, parse_json
 
@@ -37,6 +37,7 @@ class Orchestrator:
         self._stop = asyncio.Event()
         self.jobs: dict[str, asyncio.Task] = {}   # ключ: "plan:5", "task:17", "finish:5"
         self.job_info: dict[str, dict] = {}       # для панели: что сейчас делается
+        self._next_scout = time.time() + config.SCOUT_FIRST_DELAY
 
     def stop(self) -> None:
         self._stop.set()
@@ -49,6 +50,9 @@ class Orchestrator:
                 await self.tick()
             except Exception:  # цикл не должен падать никогда
                 log.exception("ошибка в цикле оркестратора")
+            if config.SCOUT_ENABLED and time.time() >= self._next_scout:
+                self._next_scout = time.time() + max(600, config.SCOUT_INTERVAL)
+                asyncio.create_task(self._scout())
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=config.TICK_SECONDS)
             except asyncio.TimeoutError:
@@ -143,6 +147,14 @@ class Orchestrator:
             if job is not None:
                 job.cancel()
             self.job_info.pop(key, None)
+
+    async def _scout(self) -> None:
+        """Фоновая проверка бесплатных провайдеров (не блокирует задачи)."""
+        try:
+            res = await scout.run_once(self.router)
+            log.info("разведка провайдеров: %s", res.get("message"))
+        except Exception:
+            log.exception("разведка провайдеров не удалась")
 
     def activity(self) -> list[dict]:
         now = time.time()

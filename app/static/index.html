@@ -142,6 +142,13 @@ textarea{resize:vertical;min-height:70px}
       <div class="kpis" id="modelKpis"></div>
       <h2>Провайдеры</h2>
       <div class="provs" id="provs"></div>
+      <div class="section card">
+        <div class="row between"><h2>Разведка провайдеров</h2><button class="btn" id="scoutBtn">Проверить сейчас</button></div>
+        <div class="muted small" id="scoutState"></div>
+        <div id="scoutResults"></div>
+        <div id="scoutTickets"></div>
+        <p class="muted small" style="margin-bottom:0">Раз в несколько часов платформа сама проверяет каталог бесплатных OpenAI-совместимых API: рабочие без ключа подключает, а где нужна регистрация — создаёт задачу с ссылкой и шагами.</p>
+      </div>
       <div class="section row between"><h2 style="margin:0">Порядок моделей по ролям</h2><button class="btn primary" id="saveRoutes" disabled>Сохранить порядок</button></div>
       <p class="muted small">Сверху — приоритетные. Если модель занята или упёрлась в лимит, запрос уходит к следующей. «Сильные» — CEO, CTO и QA; «Код» — разработчик; «Быстрые» — аналитик и маркетолог.</p>
       <div class="tiers" id="tiers"></div>
@@ -375,6 +382,7 @@ async function loadProviders(){
       </div>
     </div>`).join('');
   renderTiers();
+  loadScout();
   const u = d.usage_24h;
   $('#usage').innerHTML = u.length ? `<table class="tbl"><tr><th>Провайдер</th><th>Модель</th><th class="num">Успешно</th><th class="num">Ошибок</th><th class="num">Токенов</th></tr>
     ${u.map(r => `<tr><td>${esc(r.provider)}</td><td>${esc(r.model)}</td><td class="num">${fmt(r.ok_calls)}</td><td class="num">${fmt(r.calls-(r.ok_calls||0))}</td><td class="num">${fmt(Number(r.prompt_tokens||0)+Number(r.completion_tokens||0))}</td></tr>`).join('')}</table>` : '<div class="muted small">Запросов пока не было</div>';
@@ -493,6 +501,29 @@ $('#pfBtn').onclick = async () => {
     toast(`Проект #${r.id} создан — CEO составляет план`);
     openProject(r.id);
   }catch(e){ toast(e.message); } finally { $('#pfBtn').disabled = false; }
+};
+
+// ---------- разведка ----------
+async function loadScout(){
+  let s; try{ s = await api('/api/scout'); }catch(e){ return; }
+  $('#scoutState').textContent = s.enabled
+    ? `[${s.status}] ${s.message || 'ещё не запускалась'}`
+    : 'выключена (SCOUT_ENABLED=0)';
+  const r = s.results || [];
+  $('#scoutResults').innerHTML = r.length
+    ? `<table class="tbl"><tr><th>Провайдер</th><th>Проверка</th><th class="num">мс</th></tr>${r.map(x => `<tr><td>${esc(x.title || x.name)}</td><td>${esc(x.state)}${x.detail ? ` · <span class="small muted">${esc(x.detail)}</span>` : ''}</td><td class="num">${x.latency || ''}</td></tr>`).join('')}</table>`
+    : '<div class="muted small">Проверок пока не было</div>';
+  const t = s.tickets || [];
+  $('#scoutTickets').innerHTML = t.length
+    ? `<h3>Требуется ваше действие</h3>${t.map(x => `<div style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px"><b>${esc(x.title)}</b><div class="small" style="white-space:pre-line;margin:4px 0">${esc(x.steps)}</div>${x.url ? `<a class="btn sm" href="${esc(x.url)}" target="_blank" rel="noopener">Открыть</a> ` : ''}<button class="btn sm" onclick="closeTicket(${x.id})">Готово</button></div>`).join('')}`
+    : '';
+}
+async function closeTicket(id){
+  try{ await api(`/api/tickets/${id}/done`, {method:'POST'}); loadScout(); }catch(e){ toast(e.message); }
+}
+$('#scoutBtn').onclick = async () => {
+  try{ const r = await api('/api/scout', {method:'POST'}); toast(r.message || 'проверка запущена'); setTimeout(loadScout, 2000); }
+  catch(e){ toast(e.message); }
 };
 
 // ---------- настройки ----------

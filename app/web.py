@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import actions, config, db, deploy, gitpr, providers, safety, selfdev, storage, tools
+from . import actions, config, db, deploy, gitpr, providers, safety, scout, selfdev, storage, tools
 from .agents import ROLES
 from .orchestrator import Orchestrator, _list_files, _project_dir
 
@@ -189,6 +189,21 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
         if res.get("status") in ("created", "exists"):
             await db.log_event(pid, "system", "pull_request", f"{res['status']}: {res.get('url')}")
         return res
+
+    # ---------- разведка провайдеров ----------
+
+    @app.get("/api/scout")
+    async def scout_status():
+        return {**scout.status(), "tickets": await db.open_tasks()}
+
+    @app.post("/api/scout")
+    async def scout_run():
+        return scout.start(orchestrator.router)
+
+    @app.post("/api/tickets/{tid}/done")
+    async def ticket_done(tid: int):
+        await db.close_owner_task(tid)
+        return {"message": "Задача закрыта"}
 
     # ---------- автодеплой ----------
 
