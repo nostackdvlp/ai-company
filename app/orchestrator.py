@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, db, safety, selfdev, tools
+from . import config, db, gitpr, safety, selfdev, tools
 from .agents import CEO_PLAN_PROMPT, CEO_REPORT_PROMPT, QA_REVIEW_PROMPT, ROLES, tools_prompt
 from .llm import LLMUnavailable, Router, complete_json, parse_json
 
@@ -412,6 +412,17 @@ class Orchestrator:
                         f"- {c['path']} (+{c['added']}/-{c['removed']})" for c in changed))
                     parts.append("Патч сохранён в файле PLATFORM.patch проекта: применить командой "
                                  "`git apply PLATFORM.patch` и перезапустить сервис.")
+                    try:
+                        pr = await gitpr.open_pr(pid, p.get("title") or "", changed)
+                        if pr.get("status") in ("created", "exists"):
+                            parts.append(f"Ветка `{pr['branch']}` и PR: {pr['url']}")
+                            await db.log_event(pid, "system", "pull_request",
+                                               f"{pr['status']}: {pr['url']}")
+                        elif pr.get("status") not in ("disabled", "empty"):
+                            parts.append(f"PR: {pr.get('message', '')}")
+                    except Exception as e:
+                        log.warning("не удалось открыть PR: %s", e)
+                        parts.append(f"PR не открыт: {type(e).__name__}: {e}")
             except Exception as e:
                 log.warning("не удалось собрать патч платформы: %s", e)
         try:

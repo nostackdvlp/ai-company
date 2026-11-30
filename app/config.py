@@ -107,6 +107,11 @@ RENDER_SERVICE_ID = _env("RENDER_SERVICE_ID")     # srv-… идентифика
 DEPLOY_HEALTH_URL = _env("DEPLOY_HEALTH_URL")     # публичный https://…/health
 DEPLOY_TIMEOUT = _int("DEPLOY_TIMEOUT", 900)      # секунд на сборку и запуск
 
+# Публикация изменений платформы в GitHub (ветка + PR). Токен — только в окружении.
+GITHUB_TOKEN = _env("GITHUB_TOKEN")
+GITHUB_REPO = _env("GITHUB_REPO")                  # owner/name
+GITHUB_BASE_BRANCH = _env("GITHUB_BASE_BRANCH", "main") or "main"
+
 # Сколько задач команда выполняет одновременно (распределяются по разным провайдерам)
 MAX_PARALLEL_TASKS = _int("MAX_PARALLEL_TASKS", 4)
 

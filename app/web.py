@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import actions, config, db, deploy, providers, safety, selfdev, storage, tools
+from . import actions, config, db, deploy, gitpr, providers, safety, selfdev, storage, tools
 from .agents import ROLES
 from .orchestrator import Orchestrator, _list_files, _project_dir
 
@@ -145,10 +145,10 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
             return {"enabled": True, "source": str(selfdev.source_root()),
                     "workdir": str(selfdev.work_dir()), "files": len(selfdev.list_files()),
                     "changed": changed, "tools": list(selfdev.TOOLS),
-                    "deploy": deploy.status()}
+                    "deploy": deploy.status(), "github": gitpr.status()}
         except Exception as e:
             return {"enabled": False, "reason": f"{type(e).__name__}: {e}",
-                    "deploy": deploy.status()}
+                    "deploy": deploy.status(), "github": gitpr.status()}
 
     @app.post("/api/projects/platform")
     async def create_platform_project(body: GoalIn):
@@ -177,6 +177,18 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
             "files": _list_files(pid),
             "activity": [i for i in orchestrator.activity() if i["project_id"] == pid],
         }
+
+    @app.post("/api/projects/{pid}/pull-request")
+    async def create_pull_request(pid: int):
+        p = await db.get_project(pid)
+        if not p:
+            raise HTTPException(404, "проект не найден")
+        if not selfdev.is_platform(p["goal"]):
+            raise ValueError("PR доступен только для проектов по платформе")
+        res = await gitpr.open_pr(pid, p.get("title") or "", selfdev.changed_files())
+        if res.get("status") in ("created", "exists"):
+            await db.log_event(pid, "system", "pull_request", f"{res['status']}: {res.get('url')}")
+        return res
 
     # ---------- автодеплой ----------
 

@@ -162,6 +162,7 @@ textarea{resize:vertical;min-height:70px}
         <div class="muted small" id="pfInfo"></div>
         <div class="section" id="pfChanged"></div>
         <div class="row" style="margin-top:10px"><button class="btn" id="pfDeployBtn">Выкатить и проверить</button><span class="muted small" id="pfDeploy"></span></div>
+        <div class="muted small" id="pfGithub" style="margin-top:6px"></div>
         <p class="muted small">Агенты работают с копией кода в рабочей папке: работающий сервис не меняется. В конце проекта собирается файл <b>PLATFORM.patch</b> — примените его командой <code>git apply PLATFORM.patch</code> и перезапустите сервис.</p>
       </div>
       <div class="card section"><h2>Проекты по платформе</h2><div id="pfProjects"></div></div>
@@ -435,6 +436,14 @@ async function saveProv(){
 }
 
 // ---------- платформа ----------
+async function openPr(pid){
+  try{
+    const r = await api(`/api/projects/${pid}/pull-request`, {method:'POST'});
+    toast(r.message || r.url || 'PR создан');
+    if (r.url) window.open(r.url, '_blank', 'noopener');
+    loadPlatform();
+  }catch(e){ toast(e.message); }
+}
 function openProject(id){
   S.pid = id; S.tab = 'projects';
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x.dataset.tab==='projects'));
@@ -454,6 +463,10 @@ async function loadPlatform(){
     ? `[${dep.status}] ${dep.message || ''}`
     : (dep.enabled ? 'автодеплой готов: сборка → /health → откат при ошибке' : 'автодеплой не настроен: ' + (dep.missing || []).join(', '));
   $('#pfDeploy').textContent = depText;
+  const gh = st.github || {};
+  $('#pfGithub').textContent = gh.enabled
+    ? `GitHub: ${gh.repo}, PR в ветку ${gh.base}`
+    : 'PR не настроен: ' + (gh.missing || []).join(', ');
   $('#pfDeployBtn').disabled = !dep.enabled || dep.status === 'running';
   const ch = st.changed || [];
   $('#pfChanged').innerHTML = ch.length
@@ -463,7 +476,7 @@ async function loadPlatform(){
   $('#pfProjects').innerHTML = list.length ? list.map(p => `
     <div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)">
       <span>#${p.id} ${esc(p.title || String(p.goal).replace('[платформа] ',''))} ${badge(p.status)}</span>
-      <span class="row"><a class="btn sm" onclick="openProject(${p.id})">Открыть</a>${p.status==='done' ? `<a class="btn sm" href="/api/projects/${p.id}/files/PLATFORM.patch?download=1">Патч</a>` : ''}</span>
+      <span class="row"><a class="btn sm" onclick="openProject(${p.id})">Открыть</a>${p.status==='done' ? `<a class="btn sm" href="/api/projects/${p.id}/files/PLATFORM.patch?download=1">Патч</a>` : ''}${(st.github && st.github.enabled) ? `<a class="btn sm" onclick="openPr(${p.id})">PR</a>` : ''}</span>
     </div>`).join('') : '<div class="muted small">Задач по платформе ещё не было</div>';
 }
 $('#pfDeployBtn').onclick = async () => {
