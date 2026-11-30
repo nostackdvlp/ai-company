@@ -1,0 +1,447 @@
+"""Маршрутизатор бесплатных нейросетевых API.
+
+* Провайдеры и порядок моделей берутся из providers.json (см. providers.py).
+* Каждый ключ провайдера — отдельная «полоса» со своей паузой между запросами и лимитом
+  одновременных запросов. Несколько ключей = больше пропускная способность.
+* Запрос уходит на первую по приоритету свободную модель; занятые и упёршиеся в лимит
+  пропускаются. Если недоступны все — LLMUnavailable с временем следующей попытки.
+* Ответы читаются потоком, поэтому длинная генерация не обрывается по таймауту.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from dataclasses import dataclass
+from typing import Optional
+
+import httpx
+
+from . import config, db, providers
+
+log = logging.getLogger("llm")
+
+MAX_GENERATION_SECONDS = 15 * 60  # потолок на один ответ
+
+
+class LLMUnavailable(Exception):
+    def __init__(self, retry_at: float, detail: str = ""):
+        super().__init__(detail or "все нейросети временно недоступны")
+        self.retry_at = retry_at
+
+
+class _RouteError(Exception):
+    pass
+
+
+@dataclass
+class Lane:
+    """Провайдер + один конкретный ключ."""
+    provider: str
+    idx: int
+    key: str
+    base_url: str
+    min_interval: float
+    max_concurrent: int
+    last_call: float = 0.0
+    inflight: int = 0
+    lock: Optional[asyncio.Lock] = None  # создаётся внутри цикла событий
+
+    @property
+    def name(self) -> str:
+        return self.provider if self.idx == 0 else f"{self.provider}#{self.idx + 1}"
+
+
+@dataclass
+class Route:
+    lane: Lane
+    model: str
+    cooldown_until: float = 0.0
+    strikes: int = 0
+    last_error: str = ""
+    ok: int = 0
+    failed: int = 0
+
+    @property
+    def provider(self) -> str:
+        return self.lane.provider
+
+    @property
+    def key(self) -> str:
+        return f"{self.lane.name}:{self.model}"
+
+
+class Router:
+    def __init__(self) -> None:
+        self.registry: dict = {}
+        self.lanes: dict[str, Lane] = {}
+        self.routes: dict[str, list[Route]] = {}
+        self.all_routes: dict[str, Route] = {}
+        self.missing: set[str] = set()       # "провайдер:модель", которых нет у провайдера
+        self.available_models: dict[str, list[str]] = {}
+        self.client: Optional[httpx.AsyncClient] = None
+
+    @classmethod
+    def from_config(cls) -> "Router":
+        r = cls()
+        r.reload()
+        return r
+
+    # ---------- построение маршрутов ----------
+
+    def reload(self) -> None:
+        """Перечитывает providers.json, сохраняя состояние (паузы, счётчики) существующих маршрутов."""
+        self.registry = providers.load()
+        old_routes, old_lanes = self.all_routes, self.lanes
+        self.lanes, self.all_routes, self.routes = {}, {}, {}
+        for name, p in self.registry["providers"].items():
+            base_url = providers.resolve_url(p)
+            if not p.get("enabled", True) or not base_url:
+                continue
+            for i, key in enumerate(providers.keys_for(p)):
+                lane_name = name if i == 0 else f"{name}#{i + 1}"
+                lane = old_lanes.get(lane_name)
+                if lane is None or lane.key != key:
+                    lane = Lane(name, i, key, base_url,
+                                float(p.get("min_interval", 2)), int(p.get("max_concurrent", 1)))
+                else:
+                    lane.base_url = base_url
+                    lane.min_interval = float(p.get("min_interval", 2))
+                    lane.max_concurrent = int(p.get("max_concurrent", 1))
+                self.lanes[lane_name] = lane
+        for tier in providers.TIERS:
+            lst = []
+            for spec in self.registry["routes"].get(tier, []):
+                provider, _, model = str(spec).partition(":")
+                if spec in self.missing:
+                    continue
+                for lane in self.lanes.values():
+                    if lane.provider != provider:
+                        continue
+                    key = f"{lane.name}:{model}"
+                    route = self.all_routes.get(key) or old_routes.get(key) or Route(lane, model)
+                    route.lane = lane
+                    self.all_routes[key] = route
+                    lst.append(route)
+            self.routes[tier] = lst
+
+    def summary(self) -> str:
+        lines = []
+        for tier, lst in self.routes.items():
+            lines.append(f"{tier}: " + (", ".join(x.key for x in lst) or "— нет доступных моделей"))
+        return "\n".join(lines)
+
+    async def _client(self) -> httpx.AsyncClient:
+        if self.client is None:
+            self.client = httpx.AsyncClient(
+                timeout=httpx.Timeout(config.LLM_TIMEOUT, connect=20),
+                limits=httpx.Limits(max_connections=50),
+            )
+        return self.client
+
+    async def validate_models(self) -> None:
+        """Сверяет маршруты со списками моделей провайдеров и убирает отсутствующие."""
+        if config.LLM_MOCK:
+            return
+        client = await self._client()
+        seen = set()
+        for lane in self.lanes.values():
+            if lane.provider in seen:
+                continue
+            seen.add(lane.provider)
+            try:
+                resp = await client.get(f"{lane.base_url}/models", headers=_auth(lane), timeout=30)
+                resp.raise_for_status()
+                ids = []
+                for m in resp.json().get("data", []):
+                    mid = str(m.get("id", ""))
+                    ids.append(mid[len("models/"):] if mid.startswith("models/") else mid)
+                if ids:
+                    self.available_models[lane.provider] = sorted(set(ids))
+            except Exception as e:  # список недоступен — оставляем маршруты как есть
+                log.warning("не удалось получить список моделей %s: %s", lane.provider, e)
+        self.missing = set()
+        for tier in providers.TIERS:
+            for spec in self.registry["routes"].get(tier, []):
+                provider, _, model = str(spec).partition(":")
+                ids = self.available_models.get(provider)
+                if ids is not None and model not in ids:
+                    self.missing.add(spec)
+        for spec in sorted(self.missing):
+            log.warning("модель %s не найдена у провайдера — пропускаю", spec)
+        self.reload()
+
+    # ---------- запросы ----------
+
+    async def chat(self, tier: str, messages: list[dict]) -> str:
+        if config.LLM_MOCK:
+            return mock_response(messages)
+        routes = self.routes.get(tier) or self.routes.get("strong") or []
+        if not routes:
+            raise LLMUnavailable(time.time() + 3600, "нет ни одной доступной модели (проверьте ключи в .env)")
+        now = time.time()
+        ready = [r for r in routes if r.cooldown_until <= now]
+        free = [r for r in ready if r.lane.inflight < r.lane.max_concurrent]
+        busy = [r for r in ready if r not in free]
+        errors = []
+        for route in free + busy:
+            if route.cooldown_until > time.time():
+                continue
+            try:
+                return await self._call(route, messages)
+            except _RouteError as e:
+                errors.append(f"{route.key}: {e}")
+        soonest = min((r.cooldown_until for r in routes), default=time.time() + 600)
+        raise LLMUnavailable(max(soonest, time.time() + 30), "; ".join(errors)[-1500:])
+
+    async def _wait_turn(self, lane: Lane) -> None:
+        if lane.lock is None:
+            lane.lock = asyncio.Lock()
+        async with lane.lock:
+            wait = lane.last_call + lane.min_interval - time.time()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            lane.last_call = time.time()
+
+    def _fail(self, route: Route, pause: float, error: str) -> None:
+        route.cooldown_until = time.time() + pause
+        route.last_error = error[:300]
+        route.failed += 1
+
+    async def _call(self, route: Route, messages: list[dict]) -> str:
+        lane = route.lane
+        lane.inflight += 1
+        try:
+            return await self._do_call(route, messages)
+        finally:
+            lane.inflight -= 1
+
+    async def _do_call(self, route: Route, messages: list[dict]) -> str:
+        lane = route.lane
+        await self._wait_turn(lane)
+        client = await self._client()
+        headers = _auth(lane)
+        if lane.provider == "openrouter":
+            headers["X-Title"] = "AI Company"
+        payload = {
+            "model": route.model, "messages": messages, "temperature": 0.4,
+            "max_tokens": config.LLM_MAX_TOKENS, "stream": True,
+        }
+        parts: list[str] = []
+        reasoning: list[str] = []
+        usage: dict = {}
+        stream_error = ""
+        finish = ""
+        started = time.time()
+        try:
+            async with client.stream("POST", f"{lane.base_url}/chat/completions",
+                                     json=payload, headers=headers) as resp:
+                if resp.status_code != 200:
+                    await resp.aread()
+                else:
+                    async for line in resp.aiter_lines():
+                        if time.time() - started > MAX_GENERATION_SECONDS:
+                            raise httpx.ReadTimeout("генерация идёт слишком долго")
+                        line = line.strip()
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(data)
+                        except ValueError:
+                            continue
+                        if obj.get("error"):
+                            stream_error = str(obj["error"])[:500]
+                            break
+                        if obj.get("usage"):
+                            usage = obj["usage"]
+                        for choice in obj.get("choices") or []:
+                            delta = choice.get("delta") or {}
+                            content = delta.get("content")
+                            if content:  # некоторые модели (Cloudflare) отдают JSON объектом, а не строкой
+                                parts.append(content if isinstance(content, str)
+                                             else json.dumps(content, ensure_ascii=False))
+                            think = delta.get("reasoning_content") or delta.get("reasoning")
+                            if isinstance(think, str) and len(reasoning) < 20000:
+                                reasoning.append(think)
+                            if choice.get("finish_reason"):
+                                finish = choice["finish_reason"]
+        except httpx.HTTPError as e:
+            err = f"сеть: {type(e).__name__} {e}"
+            self._fail(route, 60, err)
+            await db.log_llm_call(lane.name, route.model, False, error=err)
+            raise _RouteError(err)
+
+        if resp.status_code == 200:
+            text = "".join(parts)
+            if stream_error:
+                self._fail(route, 120, stream_error)
+                await db.log_llm_call(lane.name, route.model, False, error=stream_error)
+                raise _RouteError(f"ошибка в ответе: {stream_error[:200]}")
+            if not text.strip() and reasoning:
+                # модель «проразмышляла» весь лимит токенов — иногда готовый JSON есть в размышлениях
+                think_text = "".join(reasoning)
+                if parse_json(think_text[think_text.find("{"):] if "{" in think_text else ""):
+                    text = think_text[think_text.find("{"):]
+            await db.log_llm_call(lane.name, route.model, bool(text.strip()),
+                                  int(usage.get("prompt_tokens") or 0),
+                                  int(usage.get("completion_tokens") or len(text) // 3),
+                                  error="" if text.strip() else f"пустой ответ (finish={finish or '?'})")
+            if not text.strip():
+                why = "ответ не уместился: модель потратила лимит на размышления" if finish == "length" \
+                    else "пустой ответ"
+                self._fail(route, 120, why)
+                raise _RouteError(why)
+            route.strikes = 0
+            route.ok += 1
+            route.last_error = ""
+            return text
+
+        body = resp.text[:800]
+        status = resp.status_code
+        await db.log_llm_call(lane.name, route.model, False, error=f"{status}: {body}")
+        if status == 429:
+            route.strikes += 1
+            retry = _retry_after(resp)
+            pause = retry if retry else min(60 * (2 ** (route.strikes - 1)), 3600)
+            self._fail(route, max(pause, 20), f"лимит (429), пауза {int(pause)} с")
+        elif status in (401, 403):
+            self._fail(route, 3600, f"ключ не принят ({status})")
+        elif status == 404:
+            self._fail(route, 6 * 3600, f"модель не найдена (404): {body[:150]}")
+        elif status in (400, 413, 422):
+            self._fail(route, 30 * 60, f"запрос отклонён ({status}): {body[:150]}")
+        else:
+            self._fail(route, 120, f"ошибка сервера {status}")
+        raise _RouteError(route.last_error)
+
+    # ---------- состояние для панели ----------
+
+    def status(self) -> dict:
+        now = time.time()
+        tiers_of: dict[str, list[str]] = {}
+        for tier, lst in self.routes.items():
+            for r in lst:
+                tiers_of.setdefault(r.key, []).append(tier)
+        routes = []
+        for key, r in self.all_routes.items():
+            routes.append({
+                "key": key, "provider": r.provider, "lane": r.lane.name, "model": r.model,
+                "tiers": tiers_of.get(key, []),
+                "state": "cooldown" if r.cooldown_until > now else ("busy" if r.lane.inflight else "ok"),
+                "cooldown_left": max(0, int(r.cooldown_until - now)),
+                "last_error": r.last_error, "ok": r.ok, "failed": r.failed,
+            })
+        provs = []
+        for name, p in self.registry.get("providers", {}).items():
+            n_keys = len([k for k in providers.keys_for(p) if k])
+            provs.append({
+                "anonymous": bool(p.get("anonymous")) and not n_keys,
+                "url_ok": providers.resolve_url(p) is not None,
+                "name": name, "title": p.get("title", name), "base_url": p.get("base_url"),
+                "key_env": p.get("key_env"), "keys": n_keys, "enabled": p.get("enabled", True),
+                "note": p.get("note", ""), "min_interval": p.get("min_interval"),
+                "max_concurrent": p.get("max_concurrent"),
+                "inflight": sum(l.inflight for l in self.lanes.values() if l.provider == name),
+                "models_available": len(self.available_models.get(name, [])),
+            })
+        return {"routes": routes, "providers": provs, "missing": sorted(self.missing),
+                "registry_routes": self.registry.get("routes", {})}
+
+    async def close(self) -> None:
+        if self.client is not None:
+            await self.client.aclose()
+
+
+def _auth(lane: Lane) -> dict:
+    return {"Authorization": f"Bearer {lane.key}"} if lane.key else {}
+
+
+def _retry_after(resp: httpx.Response) -> Optional[float]:
+    h = resp.headers.get("retry-after")
+    if h:
+        try:
+            return float(h)
+        except ValueError:
+            pass
+    m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', resp.text)
+    if m:
+        return float(m.group(1))
+    return None
+
+
+# ---------- JSON-ответы ----------
+
+def parse_json(text: str) -> Optional[dict]:
+    t = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    t = re.sub(r"^```(?:json)?\s*", "", t)
+    t = re.sub(r"\s*```$", "", t)
+    for candidate in (t, t[t.find("{"): t.rfind("}") + 1] if "{" in t else ""):
+        if not candidate:
+            continue
+        try:
+            obj = json.loads(candidate)
+            if isinstance(obj, dict):
+                return obj
+        except ValueError:
+            continue
+    return None
+
+
+async def complete_json(router: Router, tier: str, system: str, user: str) -> dict:
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    text = await router.chat(tier, messages)
+    obj = parse_json(text)
+    if obj is not None:
+        return obj
+    messages += [
+        {"role": "assistant", "content": text[:6000]},
+        {"role": "user", "content": "Ответ не является корректным JSON. Верни тот же ответ "
+                                    "строго одним JSON-объектом, без пояснений и без ```."},
+    ]
+    text = await router.chat(tier, messages)
+    obj = parse_json(text)
+    if obj is None:
+        raise ValueError(f"модель не вернула JSON: {text[:300]}")
+    return obj
+
+
+# ---------- заглушка для тестов (LLM_MOCK=1) ----------
+
+def mock_response(messages: list[dict]) -> str:
+    system = messages[0]["content"]
+    user = messages[-1]["content"]
+    if "[role=ceo_plan]" in system:
+        return json.dumps({
+            "title": "Тестовый проект",
+            "summary": "Исследовать задачу, спроектировать и написать прототип.",
+            "tasks": [
+                {"id": 1, "title": "Анализ", "description": "Изучить задачу",
+                 "assignee": "analyst", "depends_on": [], "deliverable": "Отчёт"},
+                {"id": 2, "title": "Маркетинг", "description": "Позиционирование",
+                 "assignee": "marketer", "depends_on": [], "deliverable": "Документ"},
+                {"id": 3, "title": "Архитектура", "description": "Спроектировать решение",
+                 "assignee": "cto", "depends_on": [1], "deliverable": "Документ"},
+                {"id": 4, "title": "Прототип", "description": "Написать код",
+                 "assignee": "developer", "depends_on": [3], "deliverable": "Код"},
+            ],
+        }, ensure_ascii=False)
+    if "[role=qa_review]" in system:
+        if "Предыдущие замечания QA" in user:
+            return '{"verdict": "approve", "notes": "Исправлено, принято."}'
+        return '{"verdict": "revise", "notes": "Добавьте обработку ошибок."}'
+    if "[role=ceo_report]" in system:
+        return '{"report": "## Итог\\nВсе задачи выполнены (тест)."}'
+    if "[role=analyst]" in system and "ИНСТРУМЕНТЫ" in system and \
+            not any(m["content"].startswith("Результат инструмента") for m in messages):
+        return '{"action": "search", "query": "конкуренты салонов"}'
+    if "[role=developer]" in system:
+        return json.dumps({"result": "Написан прототип.", "files": [
+            {"path": "src/main.py", "content": "print('hello')\n"},
+            {"path": "../evil.txt", "content": "should be sanitized"},
+        ]})
+    return '```json\n{"result": "Готово (тестовый ответ)."}\n```'

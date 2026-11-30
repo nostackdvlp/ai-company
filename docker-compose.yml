@@ -1,0 +1,45 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: company
+      POSTGRES_USER: company
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?впишите POSTGRES_PASSWORD в .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U company -d company"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # наружу порт не открываем: база доступна только приложению
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://company:${POSTGRES_PASSWORD}@db:5432/company
+      WORKSPACE_DIR: /data/workspace
+      PROVIDERS_FILE: /data/providers.json
+      ENV_FILE: /srv/.env
+      WEB_HOST: 0.0.0.0
+    ports:
+      # панель доступна только на самом сервере; с Mac — через SSH-туннель:
+      # ssh -i ключ.pem -L 8080:localhost:8080 ubuntu@IP  → http://localhost:8080
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./data:/data
+      - ./.env:/srv/.env
+    depends_on:
+      db:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pgdata:

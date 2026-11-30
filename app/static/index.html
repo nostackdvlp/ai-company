@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-компания</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<style>
+:root{
+  --bg:#f5f6f8; --panel:#fff; --panel2:#f0f2f5; --text:#16181d; --muted:#6b7280; --line:#e3e6eb;
+  --accent:#4f46e5; --accent-soft:#eef0ff; --ok:#15803d; --ok-soft:#e8f6ed; --warn:#b45309; --warn-soft:#fdf3e2;
+  --bad:#b91c1c; --bad-soft:#fdecec; --info:#0369a1; --info-soft:#e6f3fb; --shadow:0 1px 2px rgba(0,0,0,.05);
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --text:#e7e9ee; --muted:#9aa1ad; --line:#2a2f3a;
+  --accent:#8b8cf8; --accent-soft:#25264a; --ok:#4ade80; --ok-soft:#14301f; --warn:#fbbf24; --warn-soft:#352a12;
+  --bad:#f87171; --bad-soft:#3a1717; --info:#38bdf8; --info-soft:#102c3a; --shadow:none;
+}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+button,input,textarea,select{font:inherit;color:inherit}
+a{color:var(--accent)}
+.app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:18px 14px;display:flex;flex-direction:column;gap:18px;position:sticky;top:0;height:100vh}
+.logo{font-weight:700;font-size:16px;display:flex;align-items:center;gap:8px}
+.logo span{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;background:var(--accent);color:#fff;font-size:14px}
+nav{display:flex;flex-direction:column;gap:2px}
+nav button{all:unset;cursor:pointer;padding:8px 10px;border-radius:8px;color:var(--muted)}
+nav button:hover{background:var(--panel2);color:var(--text)}
+nav button.active{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.side-stats{display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--muted);margin-top:auto}
+.side-stats b{color:var(--text);font-variant-numeric:tabular-nums}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px}
+main{padding:22px 26px;min-width:0}
+h1{font-size:20px;margin:0 0 16px}
+h2{font-size:15px;margin:0 0 10px}
+h3{font-size:14px;margin:0 0 6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;box-shadow:var(--shadow)}
+.grid2{display:grid;grid-template-columns:minmax(260px,340px) 1fr;gap:16px;align-items:start}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.between{justify-content:space-between}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.btn{cursor:pointer;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 12px}
+.btn:hover{background:var(--panel2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ok{background:var(--ok);border-color:var(--ok);color:#fff}
+.btn.danger{color:var(--bad)}
+.btn.sm{padding:3px 8px;font-size:12px}
+.btn:disabled{opacity:.5;cursor:default}
+textarea,input[type=text],input[type=number],input[type=password],select{width:100%;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 10px}
+textarea{resize:vertical;min-height:70px}
+.newgoal{display:flex;gap:10px;align-items:flex-end;margin-bottom:16px}
+.newgoal textarea{min-height:56px}
+.plist{display:flex;flex-direction:column;gap:6px;max-height:calc(100vh - 220px);overflow:auto}
+.pitem{cursor:pointer;padding:10px 12px;border-radius:10px;border:1px solid transparent}
+.pitem:hover{background:var(--panel2)}
+.pitem.active{border-color:var(--accent);background:var(--accent-soft)}
+.pitem .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border-radius:999px;font-size:12px;white-space:nowrap;background:var(--panel2);color:var(--muted)}
+.b-running,.b-busy,.b-review{background:var(--info-soft);color:var(--info)}
+.b-done,.b-ok{background:var(--ok-soft);color:var(--ok)}
+.b-awaiting_approval,.b-planning,.b-cooldown{background:var(--warn-soft);color:var(--warn)}
+.b-failed,.b-cancelled,.b-rejected{background:var(--bad-soft);color:var(--bad)}
+.progress{height:6px;background:var(--panel2);border-radius:99px;overflow:hidden}
+.progress>div{height:100%;background:var(--accent);transition:width .4s}
+.section{margin-top:18px}
+.task{border:1px solid var(--line);border-radius:10px;margin-bottom:8px;overflow:hidden}
+.task-h{display:flex;gap:10px;align-items:center;padding:10px 12px;cursor:pointer}
+.task-h:hover{background:var(--panel2)}
+.task-h .n{width:24px;height:24px;border-radius:7px;background:var(--panel2);display:grid;place-items:center;font-size:12px;flex:none}
+.task-h .tt{flex:1;min-width:0}
+.task-b{padding:4px 14px 14px;border-top:1px solid var(--line);display:none}
+.task.open .task-b{display:block}
+.pulse{animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.45}}
+.md{overflow-wrap:anywhere}
+.md pre{background:var(--panel2);padding:10px;border-radius:8px;overflow:auto}
+.md code{background:var(--panel2);padding:1px 4px;border-radius:4px;font-size:13px}
+.md pre code{background:none;padding:0}
+.md table{border-collapse:collapse}.md td,.md th{border:1px solid var(--line);padding:4px 8px}
+.md h1,.md h2,.md h3{margin:14px 0 6px}
+.files a{display:block;padding:3px 0;cursor:pointer}
+.events{font-size:13px;max-height:320px;overflow:auto}
+.events div{padding:5px 0;border-bottom:1px dashed var(--line)}
+.activity{display:flex;flex-direction:column;gap:6px}
+.act{display:flex;gap:8px;align-items:center;padding:8px 10px;border-radius:8px;background:var(--info-soft);color:var(--info);font-size:13px}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{text-align:left;color:var(--muted);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--line)}
+.tbl td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl td.num{font-variant-numeric:tabular-nums;text-align:right}
+.provs{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.rt{display:flex;gap:6px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:8px;margin-bottom:5px;font-size:13px}
+.rt .m{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rt.missing{opacity:.5;text-decoration:line-through}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
+.modal.show{display:flex}
+.modal .card{width:min(900px,100%);max-height:88vh;overflow:auto}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--text);color:var(--bg);padding:10px 14px;border-radius:10px;opacity:0;transition:opacity .3s;z-index:30;max-width:420px}
+.toast.show{opacity:1}
+.settings label{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
+.settings label input[type=number]{width:110px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.kpi .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+@media (max-width:900px){.app{grid-template-columns:1fr}aside{position:static;height:auto;flex-direction:row;flex-wrap:wrap;align-items:center}nav{flex-direction:row}.side-stats{margin:0;flex-direction:row;gap:14px}.grid2{grid-template-columns:1fr}main{padding:16px}.plist{max-height:none}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="logo"><span>AI</span>Компания</div>
+    <nav>
+      <button data-tab="projects" class="active">Проекты</button>
+      <button data-tab="models">Нейросети</button>
+      <button data-tab="settings">Настройки</button>
+    </nav>
+    <div class="side-stats" id="sideStats"></div>
+  </aside>
+  <main>
+    <section id="tab-projects">
+      <div class="newgoal">
+        <div style="flex:1">
+          <h2>Новая цель для команды</h2>
+          <textarea id="goal" placeholder="Например: подготовь анализ рынка онлайн-школ английского и MVP лендинга с текстами"></textarea>
+        </div>
+        <button class="btn primary" id="goalBtn">Поставить задачу</button>
+      </div>
+      <div class="grid2">
+        <div class="card"><div class="row between"><h2>Проекты</h2><span class="muted small" id="pcount"></span></div><div class="plist" id="plist"></div></div>
+        <div id="detail"><div class="card empty">Выберите проект слева или поставьте новую цель</div></div>
+      </div>
+    </section>
+
+    <section id="tab-models" hidden>
+      <div class="row between"><h1>Нейросети</h1>
+        <div class="row"><button class="btn" id="refreshModels">Обновить списки моделей</button><button class="btn primary" id="addProvBtn">+ Провайдер</button></div></div>
+      <div class="kpis" id="modelKpis"></div>
+      <h2>Провайдеры</h2>
+      <div class="provs" id="provs"></div>
+      <div class="section row between"><h2 style="margin:0">Порядок моделей по ролям</h2><button class="btn primary" id="saveRoutes" disabled>Сохранить порядок</button></div>
+      <p class="muted small">Сверху — приоритетные. Если модель занята или упёрлась в лимит, запрос уходит к следующей. «Сильные» — CEO, CTO и QA; «Код» — разработчик; «Быстрые» — аналитик и маркетолог.</p>
+      <div class="tiers" id="tiers"></div>
+      <div class="section card"><h2>Расход за 24 часа</h2><div id="usage"></div></div>
+    </section>
+
+    <section id="tab-settings" hidden>
+      <h1>Настройки</h1>
+      <div class="card settings" style="max-width:640px">
+        <label><span><b>Утверждать план каждого проекта</b><br><span class="muted small">Если выключить, команда начинает работу сразу после планирования</span></span><input type="checkbox" id="s_REQUIRE_PLAN_APPROVAL"></label>
+        <label><span><b>Задач одновременно</b><br><span class="muted small">Сколько задач выполняется параллельно (распределяются по провайдерам)</span></span><input type="number" min="1" max="32" id="s_MAX_PARALLEL_TASKS"></label>
+        <label><span><b>Лимит обращений на проект</b><br><span class="muted small">Защита от бесконечной работы</span></span><input type="number" min="10" max="5000" id="s_MAX_LLM_CALLS_PER_PROJECT"></label>
+        <label><span><b>Максимум задач в плане</b></span><input type="number" min="2" max="60" id="s_MAX_TASKS_PER_PROJECT"></label>
+        <label><span><b>Доработок после проверки QA</b></span><input type="number" min="1" max="10" id="s_MAX_REVISIONS"></label>
+        <label><span><b>Интернет для агентов</b><br><span class="muted small">Поиск и чтение страниц (аналитик, маркетолог, CTO, разработчик)</span></span><input type="checkbox" id="s_WEB_TOOLS_ENABLED"></label>
+        <label><span><b>Запуск кода в песочнице</b><br><span class="muted small">Docker-контейнер без сети, 1 CPU, 512 МБ, до 60 с. Нужен установленный Docker Desktop</span></span><input type="checkbox" id="s_CODE_EXEC_ENABLED"></label>
+        <label><span><b>Вызовов инструментов на задачу</b></span><input type="number" min="1" max="30" id="s_MAX_TOOL_STEPS"></label>
+        <div class="row" style="margin-top:14px"><button class="btn primary" id="saveSettings">Сохранить</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modal" id="modal"><div class="card"><div class="row between"><h2 id="modalTitle"></h2><button class="btn sm" onclick="closeModal()">Закрыть</button></div><div id="modalBody"></div></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const S = {tab:'projects', pid:null, overview:null, providers:null, routesDraft:null, routesDirty:false, open:new Set()};
+const STATUS = {planning:'CEO планирует', awaiting_approval:'ждёт решения', running:'в работе', done:'готово',
+  failed:'остановлен', cancelled:'отменён', rejected:'отклонён', pending:'в очереди', review:'проверка QA',
+  ok:'готова', busy:'занята', cooldown:'пауза'};
+const TIER = {strong:'Сильные (CEO, CTO, QA)', code:'Код (разработчик)', fast:'Быстрые (аналитик, маркетолог)'};
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const md = s => (window.marked && window.DOMPurify) ? DOMPurify.sanitize(marked.parse(String(s||''))) : `<pre>${esc(s)}</pre>`;
+const badge = st => `<span class="badge b-${esc(st)}">${esc(STATUS[st]||st)}</span>`;
+const ago = ts => { const d = Math.max(0, Date.now()/1000 - ts); return d<60? `${d|0} с назад` : d<3600? `${d/60|0} мин назад` : d<86400? `${d/3600|0} ч назад` : new Date(ts*1000).toLocaleDateString('ru'); };
+const fmt = n => Number(n||0).toLocaleString('ru');
+const dur = s => s<60? `${s} с` : `${s/60|0} мин ${s%60} с`;
+
+function token(){ try{ return localStorage.getItem('dash_token')||''; }catch{ return ''; } }
+function setToken(t){
+  try{ localStorage.setItem('dash_token', t); }catch{}
+  // cookie — чтобы работали прямые ссылки на скачивание файлов
+  document.cookie = 'token=' + encodeURIComponent(t) + '; path=/; max-age=31536000; SameSite=Strict' + (location.protocol==='https:' ? '; Secure' : '');
+}
+if (token()) setToken(token());
+async function api(path, opts={}){
+  const headers = {'Content-Type':'application/json'}; const t = token(); if (t) headers['X-Token'] = t;
+  const r = await fetch(path, {...opts, headers:{...headers, ...(opts.headers||{})}});
+  if (r.status === 401){ const p = prompt('Пароль веб-панели:'); if (p!==null){ setToken(p); return api(path, opts);} throw new Error('нужен пароль'); }
+  const data = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(data.detail || `ошибка ${r.status}`);
+  return data;
+}
+function toast(msg){ const t=$('#toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('show'), 3500); }
+function closeModal(){ $('#modal').classList.remove('show'); }
+function openModal(title, html){ $('#modalTitle').textContent = title; $('#modalBody').innerHTML = html; $('#modal').classList.add('show'); }
+$('#modal').addEventListener('click', e => { if (e.target.id==='modal') closeModal(); });
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  S.tab = b.dataset.tab;
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x===b));
+  ['projects','models','settings'].forEach(t => $('#tab-'+t).hidden = t!==S.tab);
+  refresh(true);
+});
+
+// ---------- обзор ----------
+async function loadOverview(){
+  const o = S.overview = await api('/api/overview');
+  const c = o.counts, act = o.activity.length;
+  $('#sideStats').innerHTML = `
+    <div><span class="dot" style="background:${o.models.ok? 'var(--ok)':'var(--bad)'}"></span>моделей готово: <b>${o.models.ok}/${o.models.total}</b></div>
+    <div>работает агентов: <b>${act}</b> из ${o.settings.MAX_PARALLEL_TASKS}</div>
+    <div>в работе проектов: <b>${(c.running||0)+(c.planning||0)}</b></div>
+    <div>ждут решения: <b>${c.awaiting_approval||0}</b></div>
+    <div>запросов за сутки: <b>${fmt(o.usage_24h.ok)}</b></div>
+    <div title="поиск и чтение страниц">интернет: <b>${o.tools.web ? 'вкл' : 'выкл'}</b></div>
+    <div title="${esc(o.tools.sandbox.detail)}">запуск кода: <b>${!o.tools.code ? 'выкл' : o.tools.sandbox.ok ? 'вкл' : 'нет Docker'}</b></div>`;
+}
+
+// ---------- проекты ----------
+async function loadProjects(){
+  const list = await api('/api/projects');
+  $('#pcount').textContent = list.length ? `${list.length}` : '';
+  $('#plist').innerHTML = list.length ? list.map(p => `
+    <div class="pitem ${p.id===S.pid?'active':''}" onclick="selectProject(${p.id})">
+      <div class="t">#${p.id} ${esc(p.title || p.goal)}</div>
+      <div class="row between small muted">${badge(p.status)}<span>${ago(p.updated_at)}</span></div>
+    </div>`).join('') : '<div class="muted small">Пока пусто</div>';
+  if (!S.pid && list.length) selectProject(list[0].id, true);
+}
+function selectProject(id, silent){ S.pid = id; S.open.clear(); if(!silent) loadProjects(); loadDetail(); }
+
+async function loadDetail(){
+  if (!S.pid) return;
+  const d = await api('/api/projects/'+S.pid);
+  const p = d.project, tasks = d.tasks;
+  const done = tasks.filter(t => t.status==='done').length;
+  const pct = tasks.length ? Math.round(done*100/tasks.length) : 0;
+  const btns = [];
+  if (p.status==='awaiting_approval') btns.push(`<button class="btn ok" onclick="act('approve')">Утвердить план</button>`, `<button class="btn" onclick="act('reject')">Отклонить</button>`);
+  if (['planning','running','awaiting_approval'].includes(p.status)) btns.push(`<button class="btn danger" onclick="act('stop')">Остановить</button>`);
+  if (['failed','cancelled'].includes(p.status)) btns.push(`<button class="btn primary" onclick="act('resume')">Возобновить</button>`);
+  if (d.files.length || p.status==='done') btns.push(`<a class="btn" href="/api/projects/${p.id}/archive">Скачать архив</a>`);
+  const paused = p.paused_until > Date.now()/1000;
+  $('#detail').innerHTML = `
+    <div class="card">
+      <div class="row between"><h1 style="margin:0">#${p.id} ${esc(p.title || 'Новый проект')}</h1>${badge(p.status)}</div>
+      <p class="muted" style="margin:8px 0 12px">${esc(p.goal)}</p>
+      <div class="row" style="margin-bottom:12px">${btns.join('')}</div>
+      ${tasks.length ? `<div class="row between small muted"><span>Выполнено задач: ${done} из ${tasks.length}</span><span>обращений к нейросетям: ${p.llm_calls}</span></div><div class="progress" style="margin:6px 0 4px"><div style="width:${pct}%"></div></div>` : ''}
+      ${paused ? `<div class="badge b-cooldown" style="margin-top:8px">пауза из-за лимитов ещё ~${Math.ceil((p.paused_until-Date.now()/1000)/60)} мин</div>` : ''}
+      ${d.activity.length ? `<div class="section"><h3>Сейчас работают</h3><div class="activity">${d.activity.map(a => `<div class="act"><span class="pulse">●</span><b>${esc(a.who)}</b> — ${esc(a.title)}${a.tool ? ` <span class="small">· ${esc(a.tool)}</span>` : ''} <span class="muted small" style="margin-left:auto">${dur(a.seconds)}</span></div>`).join('')}</div></div>` : ''}
+      ${p.plan_summary ? `<div class="section"><h3>План CEO</h3><div class="md">${md(p.plan_summary)}</div></div>` : ''}
+    </div>
+    ${p.final_report ? `<div class="card section"><h2>Итоговый отчёт</h2><div class="md">${md(p.final_report)}</div></div>` : ''}
+    ${tasks.length ? `<div class="card section"><h2>Задачи</h2>${tasks.map(taskHtml).join('')}</div>` : ''}
+    <div class="grid2 section" style="grid-template-columns:1fr 1fr">
+      <div class="card"><h2>Файлы</h2>${d.files.length ? `<div class="files">${d.files.map(f => `<a onclick="viewFile('${esc(f).replace(/'/g,"\\'")}')">📄 ${esc(f)}</a>`).join('')}</div>` : '<div class="muted small">Файлов пока нет</div>'}</div>
+      <div class="card"><h2>Журнал</h2><div class="events">${d.events.map(e => `<div><span class="muted small">${new Date(e.created_at*1000).toLocaleTimeString('ru')}</span> <b>${esc(e.actor)}</b> · ${esc(e.kind)}<br><span class="small">${esc(String(e.content||'').slice(0,220))}</span></div>`).join('')}</div></div>
+    </div>`;
+}
+function taskHtml(t){
+  const open = S.open.has(t.id);
+  return `<div class="task ${open?'open':''}" id="task${t.id}">
+    <div class="task-h" onclick="toggleTask(${t.id})">
+      <div class="n">${t.seq}</div>
+      <div class="tt"><div><b>${esc(t.title)}</b></div><div class="small muted">${esc(t.role)}${t.depends_on.length? ' · после '+t.depends_on.join(', '):''}${t.revisions? ' · доработок: '+t.revisions:''}</div></div>
+      ${t.active ? '<span class="badge b-running pulse">работает</span>' : badge(t.status)}
+    </div>
+    <div class="task-b">
+      <p><b>Что сделать:</b> ${esc(t.description)}</p>
+      ${t.deliverable? `<p><b>Результат:</b> ${esc(t.deliverable)}</p>`:''}
+      ${t.review_notes? `<p><b>Замечания QA:</b> ${esc(t.review_notes)}</p>`:''}
+      ${t.result? `<hr style="border:0;border-top:1px solid var(--line)"><div class="md">${md(t.result)}</div>` : '<p class="muted">Результата пока нет</p>'}
+    </div></div>`;
+}
+function toggleTask(id){ S.open.has(id) ? S.open.delete(id) : S.open.add(id); document.getElementById('task'+id).classList.toggle('open'); }
+async function act(a){
+  if (a==='stop' && !confirm('Остановить проект?')) return;
+  try{ const r = await api(`/api/projects/${S.pid}/${a}`, {method:'POST'}); toast(r.message); refresh(true); }catch(e){ toast(e.message); }
+}
+async function viewFile(path){
+  try{
+    const f = await api(`/api/projects/${S.pid}/files/${encodeURI(path)}`);
+    const dl = `/api/projects/${S.pid}/files/${encodeURI(path)}?download=1`;
+    const body = /\.md$/i.test(path) ? `<div class="md">${md(f.content)}</div>` : `<pre class="md" style="white-space:pre-wrap">${esc(f.content)}</pre>`;
+    openModal(path, `<p><a class="btn sm" href="${dl}">Скачать</a></p>${body}`);
+  }catch(e){ toast(e.message); }
+}
+$('#goalBtn').onclick = async () => {
+  const goal = $('#goal').value.trim(); if (!goal) return;
+  $('#goalBtn').disabled = true;
+  try{ const r = await api('/api/projects', {method:'POST', body:JSON.stringify({goal})}); $('#goal').value=''; toast(`Проект #${r.id} создан — CEO составляет план`); S.pid = r.id; refresh(true); }
+  catch(e){ toast(e.message); } finally{ $('#goalBtn').disabled = false; }
+};
+
+// ---------- нейросети ----------
+async function loadProviders(){
+  const d = S.providers = await api('/api/providers');
+  if (!S.routesDirty) S.routesDraft = JSON.parse(JSON.stringify(d.registry_routes));
+  const ok = d.routes.filter(r => r.state!=='cooldown').length;
+  const totalCalls = d.usage_24h.reduce((a,u)=>a+Number(u.ok_calls||0),0);
+  const totalTok = d.usage_24h.reduce((a,u)=>a+Number(u.prompt_tokens||0)+Number(u.completion_tokens||0),0);
+  $('#modelKpis').innerHTML = [
+    ['Провайдеров подключено', d.providers.filter(p=>(p.keys||p.anonymous)&&p.enabled&&p.url_ok).length],
+    ['Моделей готово', `${ok} / ${d.routes.length}`],
+    ['Запросов за сутки', fmt(totalCalls)], ['Токенов за сутки', fmt(totalTok)]
+  ].map(([k,v]) => `<div class="card kpi"><div class="muted small">${k}</div><div class="v">${v}</div></div>`).join('');
+  $('#provs').innerHTML = d.providers.map(p => `
+    <div class="card">
+      <div class="row between"><h3 style="margin:0">${esc(p.title)}</h3>
+        ${!p.enabled ? '<span class="badge">выключен</span>' : !p.url_ok ? '<span class="badge b-cancelled">не хватает настроек</span>' : p.anonymous ? '<span class="badge b-ok">без ключа</span>' : !p.keys ? '<span class="badge b-cancelled">нет ключа</span>' : `<span class="badge b-ok">ключей: ${p.keys}</span>`}</div>
+      <div class="small muted" style="margin:6px 0">${esc(p.note||'')}</div>
+      <div class="small muted">моделей у провайдера: ${p.models_available||'—'} · сейчас запросов: ${p.inflight}</div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn sm" onclick="addKey('${esc(p.name)}')">+ ключ</button>
+        <button class="btn sm" onclick="toggleProv('${esc(p.name)}')">${p.enabled?'Выключить':'Включить'}</button>
+        <button class="btn sm danger" onclick="delProv('${esc(p.name)}')">Удалить</button>
+      </div>
+    </div>`).join('');
+  renderTiers();
+  const u = d.usage_24h;
+  $('#usage').innerHTML = u.length ? `<table class="tbl"><tr><th>Провайдер</th><th>Модель</th><th class="num">Успешно</th><th class="num">Ошибок</th><th class="num">Токенов</th></tr>
+    ${u.map(r => `<tr><td>${esc(r.provider)}</td><td>${esc(r.model)}</td><td class="num">${fmt(r.ok_calls)}</td><td class="num">${fmt(r.calls-(r.ok_calls||0))}</td><td class="num">${fmt(Number(r.prompt_tokens||0)+Number(r.completion_tokens||0))}</td></tr>`).join('')}</table>` : '<div class="muted small">Запросов пока не было</div>';
+}
+function routeState(spec){
+  const d = S.providers; const [prov, ...rest] = spec.split(':'); const model = rest.join(':');
+  if (d.missing.includes(spec)) return {cls:'missing', html:'<span class="badge b-cancelled">нет у провайдера</span>'};
+  const rs = d.routes.filter(r => r.provider===prov && r.model===model);
+  if (!rs.length) return {cls:'', html:'<span class="badge">нет ключа</span>'};
+  const cd = rs.filter(r => r.state==='cooldown'); const busy = rs.some(r => r.state==='busy');
+  const ok = rs.reduce((a,r)=>a+r.ok,0), fail = rs.reduce((a,r)=>a+r.failed,0);
+  const err = rs.map(r=>r.last_error).filter(Boolean)[0];
+  let b = cd.length===rs.length ? `<span class="badge b-cooldown" title="${esc(err||'')}">пауза ${dur(Math.min(...cd.map(r=>r.cooldown_left)))}</span>` : busy ? '<span class="badge b-busy">занята</span>' : '<span class="badge b-ok">готова</span>';
+  return {cls:'', html:`${b}<span class="small muted" title="успешно / ошибок с запуска">${ok}/${fail}</span>`};
+}
+function renderTiers(){
+  const d = S.providers, dr = S.routesDraft;
+  const options = Object.entries(d.available_models||{}).flatMap(([prov, ms]) => ms.map(m => `${prov}:${m}`));
+  $('#tiers').innerHTML = Object.keys(TIER).map(tier => `
+    <div class="card"><h3>${TIER[tier]}</h3>
+      ${(dr[tier]||[]).map((spec,i) => { const st = routeState(spec); return `
+        <div class="rt ${st.cls}"><span class="muted small">${i+1}</span><span class="m" title="${esc(spec)}">${esc(spec)}</span>${st.html}
+          <button class="btn sm" onclick="moveRoute('${tier}',${i},-1)" ${i===0?'disabled':''}>↑</button>
+          <button class="btn sm" onclick="moveRoute('${tier}',${i},1)" ${i===dr[tier].length-1?'disabled':''}>↓</button>
+          <button class="btn sm danger" onclick="removeRoute('${tier}',${i})">✕</button></div>`; }).join('') || '<div class="muted small">Нет моделей</div>'}
+      <div class="row" style="margin-top:8px"><input list="opts" id="add_${tier}" type="text" placeholder="провайдер:модель"><button class="btn sm" onclick="addRoute('${tier}')">Добавить</button></div>
+    </div>`).join('') + `<datalist id="opts">${options.map(o => `<option value="${esc(o)}">`).join('')}</datalist>`;
+  $('#saveRoutes').disabled = !S.routesDirty;
+}
+function dirty(){ S.routesDirty = true; renderTiers(); }
+function moveRoute(t,i,dlt){ const a=S.routesDraft[t]; [a[i],a[i+dlt]]=[a[i+dlt],a[i]]; dirty(); }
+function removeRoute(t,i){ S.routesDraft[t].splice(i,1); dirty(); }
+function addRoute(t){ const v=$('#add_'+t).value.trim(); if(!v.includes(':')) return toast('Формат: провайдер:модель'); if(!S.routesDraft[t].includes(v)) S.routesDraft[t].push(v); dirty(); }
+$('#saveRoutes').onclick = async () => { try{ const r = await api('/api/providers/routes',{method:'PUT',body:JSON.stringify({routes:S.routesDraft})}); S.routesDirty=false; toast(r.message); loadProviders(); }catch(e){ toast(e.message); } };
+$('#refreshModels').onclick = async () => { try{ toast('Обновляю…'); const r = await api('/api/providers/refresh',{method:'POST'}); toast(r.message); loadProviders(); }catch(e){ toast(e.message); } };
+async function toggleProv(n){ try{ toast((await api(`/api/providers/${n}/toggle`,{method:'POST'})).message); loadProviders(); }catch(e){ toast(e.message); } }
+async function delProv(n){ if(!confirm(`Удалить провайдера ${n}?`)) return; try{ toast((await api(`/api/providers/${n}`,{method:'DELETE'})).message); loadProviders(); }catch(e){ toast(e.message); } }
+function addKey(n){
+  openModal(`Ключ для ${n}`, `<p class="muted small">Ключ сохранится в файл .env на этом компьютере. Несколько ключей одного провайдера работают параллельно — каждый со своим лимитом. Используйте только свои ключи в рамках правил провайдера.</p>
+    <input type="password" id="newKey" placeholder="вставьте ключ"><div class="row" style="margin-top:10px"><button class="btn primary" onclick="saveKey('${n}')">Сохранить</button></div>`);
+}
+async function saveKey(n){ try{ const r = await api(`/api/providers/${n}/keys`,{method:'POST',body:JSON.stringify({api_key:$('#newKey').value})}); closeModal(); toast(r.message); loadProviders(); }catch(e){ toast(e.message); } }
+$('#addProvBtn').onclick = () => openModal('Новый провайдер', `
+  <p class="muted small">Подходит любой сервис с OpenAI-совместимым API (адрес обычно заканчивается на /v1).</p>
+  <div style="display:grid;gap:10px">
+    <input type="text" id="np_name" placeholder="короткое имя латиницей, например sambanova">
+    <input type="text" id="np_title" placeholder="название для панели">
+    <input type="text" id="np_url" placeholder="base URL, например https://api.example.com/v1">
+    <input type="password" id="np_key" placeholder="API-ключ">
+    <div class="row"><label class="small muted">Пауза между запросами, с <input type="number" id="np_int" value="2" step="0.1" style="width:90px"></label>
+      <label class="small muted">Одновременно <input type="number" id="np_conc" value="1" style="width:70px"></label></div>
+    <input type="text" id="np_note" placeholder="заметка: лимиты и условия">
+    <div class="row"><button class="btn primary" onclick="saveProv()">Добавить</button></div>
+  </div>`);
+async function saveProv(){
+  const body = {name:$('#np_name').value, title:$('#np_title').value, base_url:$('#np_url').value, api_key:$('#np_key').value,
+    min_interval:parseFloat($('#np_int').value)||2, max_concurrent:parseInt($('#np_conc').value)||1, note:$('#np_note').value};
+  try{ const r = await api('/api/providers',{method:'POST',body:JSON.stringify(body)}); closeModal(); toast(r.message+'. Теперь добавьте его модели в порядок по ролям.'); loadProviders(); }catch(e){ toast(e.message); }
+}
+
+// ---------- настройки ----------
+async function loadSettings(){
+  const s = await api('/api/settings');
+  for (const [k,v] of Object.entries(s)){ const el = $('#s_'+k); if(!el) continue; if (el.type==='checkbox') el.checked = !!v; else if (document.activeElement!==el) el.value = v; }
+}
+$('#saveSettings').onclick = async () => {
+  const values = {}; document.querySelectorAll('[id^=s_]').forEach(el => values[el.id.slice(2)] = el.type==='checkbox' ? el.checked : el.value);
+  try{ toast((await api('/api/settings',{method:'PUT',body:JSON.stringify({values})})).message); }catch(e){ toast(e.message); }
+};
+
+// ---------- обновление ----------
+let busy = false;
+async function refresh(force){
+  if (busy && !force) return; busy = true;
+  try{
+    await loadOverview();
+    if (S.tab==='projects'){ await loadProjects(); await loadDetail(); }
+    if (S.tab==='models') await loadProviders();
+    if (S.tab==='settings' && force) await loadSettings();
+  }catch(e){ console.error(e); }
+  finally{ busy = false; }
+}
+refresh(true);
+setInterval(() => { if (!document.hidden && !$('#modal').classList.contains('show')) refresh(); }, 4000);
+</script>
+</body>
+</html>

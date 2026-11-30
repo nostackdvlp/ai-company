@@ -1,0 +1,15 @@
+# секреты и данные — никогда не в git
+.env
+data/
+backups/
+workspace/
+*.db
+*.db-journal
+# окружение и мусор
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+# служебный маркер Freebuff
+.freebuff/
