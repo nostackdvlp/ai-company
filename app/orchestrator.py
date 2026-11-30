@@ -220,11 +220,19 @@ class Orchestrator:
             obj = parse_json(text)
             if obj is None:
                 repairs += 1
-                if repairs > 2:
+                # обрезанный ответ (JSON не закрыт) лечится не повтором, а дроблением работы
+                cut = not text.rstrip().endswith(("}", "```"))
+                if repairs > (4 if cut else 2):
                     raise ValueError(f"модель не вернула JSON: {text[:300]}")
-                messages += [{"role": "assistant", "content": text[:4000]},
-                             {"role": "user", "content": "Ответ не является корректным JSON. Верни ответ "
-                                                         "строго одним JSON-объектом, без пояснений и без ```."}]
+                hint = ("Ответ обрезан по лимиту вывода — JSON не закрыт. Не повторяй его целиком: "
+                        "сделай то же действие меньшими кусками. Для файла — сначала code_write с первыми "
+                        "~60 строками, затем ещё несколько code_write с mode=\"append\" до конца файла. "
+                        "Для большого файла правь только нужный фрагмент, а не весь файл."
+                        if cut else
+                        "Ответ не является корректным JSON. Верни ответ строго одним JSON-объектом, "
+                        "без пояснений и без ```.")
+                messages += [{"role": "assistant", "content": text[:1500]},
+                             {"role": "user", "content": hint}]
                 continue
             action = str(obj.get("action") or "").strip().lower()
             if not action:
@@ -272,7 +280,9 @@ class Orchestrator:
                 if action == "code_read":
                     return selfdev.read_file(str(obj.get("path") or ""))
                 if action == "code_write":
-                    return selfdev.write_file(str(obj.get("path") or ""), str(obj.get("content") or ""))
+                    return selfdev.write_file(str(obj.get("path") or ""),
+                                              str(obj.get("content") or ""),
+                                              str(obj.get("mode") or "overwrite"))
                 return selfdev.diff_text() or "Изменений в коде платформы пока нет."
         except Exception as e:
             return f"Ошибка инструмента: {type(e).__name__}: {e}"
@@ -543,6 +553,8 @@ def _platform_brief() -> str:
         "Инструменты: code_list — список файлов, code_read — прочитать файл, "
         "code_write — записать файл целиком, code_diff — показать накопленные изменения.\n"
         "Правила: сначала прочитай файл и его соседей, потом меняй целиком, без «остальное без изменений»; "
+        "большие файлы не переписывай одним ответом — пиши частями по 60–100 строк или создавай новый модуль; "
+        "продолжение файла дописывается через code_write с mode=\"append\"; "
         "сохраняй стиль, импорты и структуру проекта; не трогай .env, ключи, базу и данные; "
         "новая функциональность должна быть выключена по умолчанию или безопасна без дополнительных настроек; "
         "в конце вызови code_diff и проверь, что патч ровно соответствует задаче.\n"

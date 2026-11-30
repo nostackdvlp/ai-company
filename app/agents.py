@@ -125,8 +125,9 @@ TOOL_SPECS = {
            '— выполнить в песочнице: папка проекта, Python 3.12, без интернета, до 60 секунд',
     "code_list": '{"action": "code_list"} — список файлов исходного кода платформы',
     "code_read": '{"action": "code_read", "path": "app/orchestrator.py"} — прочитать файл платформы',
-    "code_write": '{"action": "code_write", "path": "app/tools.py", "content": "полный новый текст файла"} '
-                  '— изменить файл платформы целиком',
+    "code_write": '{"action": "code_write", "path": "app/tools.py", "content": "новый текст файла"} — '
+                  'записать файл платформы; для больших файлов пиши частями: первый кусок обычным вызовом, '
+                  'следующие — с "mode": "append"',
     "code_diff": '{"action": "code_diff"} — показать патч уже сделанных изменений платформы',
 }
 

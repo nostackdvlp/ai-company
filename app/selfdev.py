@@ -169,19 +169,27 @@ def read_file(path: str) -> str:
     return f"--- {rel} ---\n{text}"
 
 
-def write_file(path: str, content: str) -> str:
+def write_file(path: str, content: str, mode: str = "overwrite") -> str:
+    """mode="overwrite" — весь файл, mode="append" — дописать в конец (для больших файлов частями)."""
     ensure_copy()
     rel = _clean(path)
     if not isinstance(content, str) or not content.strip():
-        raise ValueError("нужен полный новый текст файла в поле content")
+        raise ValueError("нужен текст файла в поле content (или path и mode=append для дописывания)")
+    mode = (mode or "overwrite").strip().lower()
+    if mode not in ("overwrite", "append"):
+        raise ValueError("mode бывает только overwrite или append")
     limit = max(1, config.SELFDEV_MAX_FILE_KB) * 1024
     if len(content) > limit:
-        raise ValueError(f"файл больше {config.SELFDEV_MAX_FILE_KB} КБ — разделите правку")
+        raise ValueError(f"фрагмент больше {config.SELFDEV_MAX_FILE_KB} КБ — разделите правку")
     target = work_dir() / rel
     root = work_dir().resolve()
     if root not in target.resolve().parents and target.resolve() != root:
         raise ValueError("путь выходит за пределы репозитория")
     target.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "append":
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(content)
+        return f"Дописано в {rel} ({len(content)} символов, теперь {target.stat().st_size} байт)"
     target.write_text(content, encoding="utf-8")
     return f"Записан {rel} ({len(content)} символов)"
 

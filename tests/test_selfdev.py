@@ -42,10 +42,19 @@ def main() -> None:
 
     selfdev.write_file("app/demo.py", "x = 2\nprint(x)\n")
     selfdev.write_file("app/new.py", "y = 3\n")
+    selfdev.write_file("app/chunk.py", "a = 1\n")
+    selfdev.write_file("app/chunk.py", "b = 2\n", mode="append")
+    assert "a = 1\nb = 2" in selfdev.read_file("app/chunk.py"), selfdev.read_file("app/chunk.py")
     changed = {c["path"]: c for c in selfdev.changed_files()}
     assert changed["app/demo.py"]["added"] == 2, changed
     assert changed["app/new.py"]["status"] == "added", changed
-    assert len(changed) == 2, changed
+    assert "app/chunk.py" in changed, changed
+    try:
+        selfdev.write_file("app/new.py", "z = 1\n", mode="replace")
+        raise AssertionError("неизвестный mode должен быть запрещён")
+    except ValueError:
+        pass
+    assert "y = 3" in selfdev.read_file("app/new.py")
 
     patch = selfdev.diff_text()
     assert "--- a/app/demo.py" in patch and "+++ b/app/new.py" in patch, patch[:400]

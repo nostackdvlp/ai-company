@@ -78,7 +78,7 @@ WORKSPACE_DIR = _env("WORKSPACE_DIR", "./workspace")
 
 LLM_MOCK = _bool("LLM_MOCK", False)  # для тестов без ключей
 LLM_TIMEOUT = _int("LLM_TIMEOUT", 300)  # большие ответы бесплатных моделей идут медленно
-LLM_MAX_TOKENS = _int("LLM_MAX_TOKENS", 16000)  # с запасом: модели тратят часть на «размышления»
+LLM_MAX_TOKENS = _int("LLM_MAX_TOKENS", 32000)  # с запасом: модели тратят часть на «размышления»
 
 # Защита от бесконечной работы
 MAX_LLM_CALLS_PER_PROJECT = _int("MAX_LLM_CALLS_PER_PROJECT", 200)
