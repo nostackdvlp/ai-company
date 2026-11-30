@@ -23,8 +23,6 @@ from . import config, db, providers
 
 log = logging.getLogger("llm")
 
-MAX_GENERATION_SECONDS = 15 * 60  # потолок на один ответ
-
 # Некоторые модели (например gpt-oss на Groq) иногда возвращают «вызов инструмента», даже когда
 # инструментов в запросе нет. Провайдер отвечает 400 «Tool choice is none, but model called a tool».
 # Такой запрос повторяется ещё раз с прямым запретом на вызов функций.
@@ -110,6 +108,9 @@ class Route:
     ok: int = 0
     failed: int = 0
     retry_max_tokens: int = 0  # сколько вывода влезает — подсказка после ответа 413
+    health: float = 1.0        # 0…1: насколько маршрут надёжен (успех поднимает, ошибка снижает)
+    latency: float = 0.0       # среднее время ответа, с
+    ttft: float = 0.0          # время до первого токена, с
     hard_fails: int = 0        # ошибки провайдера подряд (402/404/5xx) — считаются до вывода из тиров
     quarantined: bool = False  # выведен из тиров до успешной пробной проверки
     quarantine_until: float = 0.0
@@ -234,22 +235,79 @@ class Router:
         routes = self.routes.get(tier) or self.routes.get("strong") or []
         if not routes:
             raise LLMUnavailable(time.time() + 3600, "нет ни одной доступной модели (проверьте ключи в .env)")
-        errors = []
-        for route in self._dispatch_order(routes, time.time()):
-            if route.cooldown_until > time.time():
-                continue
-            try:
-                return await self._call(route, messages)
-            except _RouteError as e:
-                errors.append(f"{route.key}: {e}")
-                for retry_messages, budget in self._salvage(route, str(e), messages):
-                    try:
-                        return await self._call(route, retry_messages, max_tokens=budget)
-                    except _RouteError as e2:
-                        errors.append(f"{route.key} (повтор): {e2}")
+        errors: list[str] = []
+        order = [r for r in self._dispatch_order(routes, time.time())
+                 if r.cooldown_until <= time.time()]
+        if order:
+            text = await self._chat_order(order, messages, errors)
+            if text is not None:
+                return text
         soonest = min((max(r.cooldown_until, r.quarantine_until) for r in routes),
                       default=time.time() + 600)
         raise LLMUnavailable(max(soonest, time.time() + 30), "; ".join(errors)[-1500:])
+
+    async def _chat_order(self, order: list[Route], messages: list[dict],
+                          errors: list[str]) -> Optional[str]:
+        """Пробует маршруты по порядку и дублирует запрос, если первый молчит.
+
+        Бесплатные провайдеры часто «думают» минуту-две перед первым токеном. Вместо
+        того чтобы ждать до таймаута, через LLM_HEDGE_SEC тот же запрос уходит на
+        следующую свободную модель; берём первый успешный ответ, остальные отменяем.
+        """
+        queue = list(order)
+        tasks: dict[asyncio.Task, Route] = {}
+
+        def start() -> None:
+            route = queue.pop(0)
+            tasks[asyncio.create_task(self._call(route, messages))] = route
+
+        start()
+        try:
+            if config.LLM_HEDGE_SEC > 0 and queue:
+                done, _ = await asyncio.wait(set(tasks), timeout=config.LLM_HEDGE_SEC)
+                if not done:
+                    start()
+            while tasks:
+                done, _ = await asyncio.wait(set(tasks), return_when=asyncio.FIRST_COMPLETED)
+                winner: Optional[str] = None
+                for task in done:
+                    route = tasks.pop(task)
+                    if task.cancelled():
+                        continue
+                    error = task.exception()
+                    if error is None:
+                        winner = task.result()
+                        continue
+                    errors.append(f"{route.key}: {error}")
+                    fixed = await self._retry_route(route, str(error), messages, errors)
+                    if fixed is not None:
+                        winner = fixed
+                if winner is not None:
+                    for other in tasks:
+                        other.cancel()
+                    if tasks:
+                        await asyncio.gather(*tasks, return_exceptions=True)
+                    tasks.clear()
+                    return winner
+                if queue and len(tasks) < 2:  # держим не больше двух запросов сразу
+                    start()
+            return None
+        finally:
+            for task in list(tasks):
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+                tasks.clear()
+
+    async def _retry_route(self, route: Route, error: str, messages: list[dict],
+                           errors: list[str]) -> Optional[str]:
+        """Повтор после ошибки, которая лечится изменением запроса (413, вызов инструмента)."""
+        for retry_messages, budget in self._salvage(route, error, messages):
+            try:
+                return await self._call(route, retry_messages, max_tokens=budget)
+            except _RouteError as e:
+                errors.append(f"{route.key} (повтор): {e}")
+        return None
 
     async def _wait_turn(self, lane: Lane) -> None:
         if lane.lock is None:
@@ -285,10 +343,14 @@ class Router:
         """Порядок попыток: сначала наименее занятые полосы, затем занятые.
 
         Раньше побеждал первый маршрут из списка приоритетов, поэтому почти весь поток
-        задач уходил в одну модель, а остальные провайдеры простаивали. Теперь первым
-        идёт полоса с наименьшим числом активных запросов и без паузы между запросами;
-        при равенстве — та, что дольше всех не получала работу (круговой обход).
-        Так несколько задач действительно выполняются разными моделями одновременно.
+        задач уходил в одну модель, а остальные провайдеры простаивали. Затем появился
+        выбор по свободным полосам, но ненадёжный провайдер получал столько же работы,
+        сколько рабочий: половина запросов падала и уходила на повтор.
+
+        Теперь сначала идут маршруты с более высокой надёжностью (health), а внутри
+        одного уровня — наименее занятые полосы без паузы между запросами. Надёжность
+        квантуется, иначе одна модель с health=1.0 забрала бы весь поток, а остальные
+        простаивали; в пределах уровня поток по-прежнему расходится по разным моделям.
         """
         ready = [r for r in routes if not r.quarantined and r.cooldown_until <= now]
         free = [r for r in ready if r.lane.inflight < r.lane.max_concurrent]
@@ -297,14 +359,20 @@ class Router:
         def delay(r: Route) -> float:
             return max(0.0, r.lane.last_call + r.lane.min_interval - now)
 
-        free.sort(key=lambda r: (delay(r), r.lane.inflight, r.lane.last_call, r.key))
-        busy.sort(key=lambda r: (r.lane.inflight, r.lane.last_call, r.key))
+        def tier(r: Route) -> int:
+            return min(4, int(r.health * 4 + 0.5))
+
+        free.sort(key=lambda r: (-tier(r), delay(r), r.lane.inflight, r.lane.last_call, r.key))
+        busy.sort(key=lambda r: (-tier(r), r.lane.inflight, r.lane.last_call, r.key))
         return free + busy
 
     def _fail(self, route: Route, pause: float, error: str) -> None:
         route.cooldown_until = time.time() + pause
         route.last_error = error[:300]
         route.failed += 1
+        # Маршрут, который часто падает, уходит вниз в порядке выбора, но не исчезает:
+        # одного успеха достаточно, чтобы начать возвращаться наверх.
+        route.health = max(0.05, route.health - 0.25)
 
     def _hard_fail(self, route: Route) -> bool:
         """Считает ошибки провайдера подряд и выводит маршрут из тиров после порога.
@@ -327,6 +395,7 @@ class Router:
         return True
 
     def _restore(self, route: Route) -> None:
+        route.health = max(route.health, 0.5)
         route.quarantined = False
         route.quarantine_until = 0.0
         route.hard_fails = 0
@@ -453,6 +522,8 @@ class Router:
         stream_error = ""
         finish = ""
         started = time.time()
+        first_at = 0.0
+        budget = max(30.0, config.LLM_MAX_GEN_SEC)
         try:
             async with client.stream("POST", f"{lane.base_url}/chat/completions",
                                      json=payload, headers=headers) as resp:
@@ -461,17 +532,21 @@ class Router:
                 else:
                     lines = resp.aiter_lines()
                     while True:
-                        # абсолютный потолок: ждём строку не дольше, чем осталось от лимита,
-                        # поэтому медленно «капающий» стрим не держит задание вечно
-                        left = MAX_GENERATION_SECONDS - (time.time() - started)
+                        # Ждём строку не дольше, чем осталось от общего лимита. Пока нет первого
+                        # токена — короткий таймаут, чтобы быстро уйти на другой маршрут; после
+                        # первого токена — короткий idle: медленно капающий стрим не держит задачу.
+                        left = budget - (time.time() - started)
                         if left <= 0:
-                            raise httpx.ReadTimeout("генерация идёт слишком долго")
+                            raise httpx.ReadTimeout("ответ не уложился в лимит времени")
+                        gap = config.LLM_IDLE_SEC if first_at else config.LLM_FIRST_TOKEN_SEC
                         try:
-                            line = await asyncio.wait_for(lines.__anext__(), timeout=left)
+                            line = await asyncio.wait_for(lines.__anext__(),
+                                                          timeout=min(left, max(1.0, gap)))
                         except StopAsyncIteration:
                             break
                         except asyncio.TimeoutError:
-                            raise httpx.ReadTimeout("генерация идёт слишком долго") from None
+                            raise httpx.ReadTimeout(
+                                "поток остановился" if first_at else "нет первого токена") from None
                         line = line.strip()
                         if not line.startswith("data:"):
                             continue
@@ -489,6 +564,8 @@ class Router:
                             usage = obj["usage"]
                         for choice in obj.get("choices") or []:
                             delta = choice.get("delta") or {}
+                            if delta and not first_at:
+                                first_at = time.time()
                             content = delta.get("content")
                             if content:  # некоторые модели (Cloudflare) отдают JSON объектом, а не строкой
                                 parts.append(content if isinstance(content, str)
@@ -526,6 +603,11 @@ class Router:
                 raise _RouteError(why)
             route.strikes = 0
             route.ok += 1
+            took = time.time() - started
+            route.latency = route.latency * 0.7 + took * 0.3 if route.latency else took
+            if first_at:
+                route.ttft = first_at - started
+            route.health = min(1.0, route.health + 0.25)
             route.last_error = ""
             route.retry_max_tokens = 0
             route.hard_fails = 0
@@ -594,7 +676,8 @@ class Router:
                 "state": state,
                 "cooldown_left": max(0, int(max(r.cooldown_until, r.quarantine_until) - now)),
                 "last_error": r.last_error, "ok": r.ok, "failed": r.failed,
-                "quarantined": r.quarantined,
+                "health": round(r.health, 2), "latency": round(r.latency, 1),
+                "ttft": round(r.ttft, 1), "quarantined": r.quarantined,
             })
         provs = []
         for name, p in self.registry.get("providers", {}).items():

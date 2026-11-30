@@ -16,8 +16,9 @@ import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
-from . import config, db, gitpr, safety, scout, selfdev, tools
+from . import config, db, deploy, gitpr, safety, scout, selfdev, tools
 from .agents import (CEO_PLAN_PROMPT, CEO_REPORT_PROMPT, DECOMPOSE_PROMPT, MERGE_PROMPT,
                      QA_REVIEW_PROMPT, ROLES, tools_prompt)
 from .llm import LLMUnavailable, Router, complete_json, parse_json
@@ -300,10 +301,20 @@ class Orchestrator:
 
     async def plan_project(self, p: dict) -> None:
         pid = p["id"]
-        system = CEO_PLAN_PROMPT.format(max_tasks=config.MAX_TASKS_PER_PROJECT)
+        system = CEO_PLAN_PROMPT.format(max_tasks=config.MAX_TASKS_PER_PROJECT,
+                                        max_chain=config.PLAN_MAX_CHAIN)
         try:
             plan = await self._llm(pid, "strong", system, f"Цель владельца:\n{p['goal']}")
             tasks = _validate_plan(plan)
+            caps = await _capabilities()
+            tasks, skipped = _apply_capabilities(tasks, caps)
+            if skipped:
+                await _report_skipped(pid, skipped)
+            depth = _chain_depth(tasks)
+            if depth > config.PLAN_MAX_CHAIN and len(tasks) > 2:
+                new_tasks, new_plan = await self._replan(pid, p, tasks, depth, caps)
+                if new_plan is not None:
+                    tasks, plan = new_tasks, new_plan
         except ValueError as e:
             await db.log_event(pid, "ceo", "plan_error", str(e))
             if await _count_events(pid, "plan_error") >= config.MAX_TASK_ERRORS:
@@ -333,6 +344,39 @@ class Orchestrator:
         else:
             await db.update_project(pid, title=title, plan_summary=summary, status="running")
             await db.notify(text + "\n\n▶️ Приступаем.", project_id=pid)
+
+    async def _replan(self, pid: int, p: dict, tasks: list[dict], depth: int,
+                      caps: dict[str, bool]) -> tuple[list[dict], Optional[dict]]:
+        """Просит CEO перестроить план, если он получился длинной цепочкой.
+
+        Один дополнительный запрос (10–20 с) экономит минуты простоя: пока цепочка не
+        пройдена, свободные полосы остальных моделей ничем не заняты.
+        """
+        prev = "\n".join(f"{t['id']}. {t['title']} — {ROLES[t['assignee']].label}, "
+                         f"после: {t['depends_on'] or '—'}" for t in tasks)
+        user = (f"Цель владельца:\n{p['goal']}\n\n"
+                f"Твой прошлый план — последовательная цепочка длиной {depth} шагов, хотя команда "
+                f"умеет выполнять до {config.MAX_PARALLEL_TASKS} задач одновременно:\n{prev}\n\n"
+                "Перестрой план: зависимости оставь только там, где задача действительно берёт "
+                f"результат предыдущей; сделай не больше {config.PLAN_MAX_CHAIN} шагов подряд и "
+                "несколько независимых веток, которые начнутся сразу. Задач не больше, чем было, "
+                "и не добавляй работы, которой нужен ответ владельца, браузер или отдельная среда.")
+        try:
+            fixed = await self._llm(pid, "strong", CEO_PLAN_PROMPT.format(
+                max_tasks=config.MAX_TASKS_PER_PROJECT, max_chain=config.PLAN_MAX_CHAIN), user)
+            new_tasks = _validate_plan(fixed)
+        except ValueError as e:
+            log.warning("перепланирование проекта %s не удалось: %s", pid, e)
+            return tasks, None
+        new_tasks, skipped = _apply_capabilities(new_tasks, caps)
+        if skipped:
+            await _report_skipped(pid, skipped)
+        if len(new_tasks) < 2:
+            return tasks, None
+        await db.log_event(pid, "ceo", "plan_replan",
+                           f"план перестроен: цепочка {depth} → {_chain_depth(new_tasks)} шагов, "
+                           f"задач {len(tasks)} → {len(new_tasks)}")
+        return new_tasks, fixed
 
     # ---------- 2. выполнение задач ----------
 
@@ -606,6 +650,122 @@ def _validate_plan(plan: dict) -> list[dict]:
     if not tasks:
         raise ValueError("в плане нет корректных задач")
     return tasks
+
+
+# ---------- проверка плана: что команда реально умеет ----------
+
+# Работы, которых платформа выполнить не может. Если оставить их в плане, агент
+# «выполнит» их выдумкой (например, сам придумает отзывы владельца) или зациклится
+# на недоступном действии, а зависящие от них задачи будут ждать впустую.
+_UNAVAILABLE = (
+    # нужен человек: задача должна остановиться и ждать ответа владельца
+    ("human", ("обратн", "фидбек", "фидбэк", "опрос", "согласова", "утвержд"), "владельц"),
+    # нужен реальный браузер: визуальная, кросс-браузерная проверка, скриншоты
+    ("browser", ("браузер", "скриншот"), ""),
+    # нужна отдельная тестовая среда, а у сервиса она одна
+    ("staging", ("стейджинг", "staging"), ""),
+)
+
+
+def _missing_capability(task: dict, caps: dict[str, bool]) -> str:
+    """Почему задачу нельзя выполнить на этой платформе (пустая строка — можно)."""
+    text = f"{task.get('title', '')} {task.get('description', '')}".lower()
+    for capability, hints, also in _UNAVAILABLE:
+        if caps.get(capability):
+            continue
+        if also and also not in text:
+            continue
+        if any(h in text for h in hints):
+            return {
+                "human": "нужен ответ владельца, а платформа не умеет ждать человека внутри задачи",
+                "browser": "нужен браузер: визуальную и кросс-браузерную проверку выполнить нечем",
+                "staging": "нужна отдельная тестовая среда, а у сервиса она одна",
+            }[capability]
+    if not caps.get("deploy") and any(h in text for h in ("задеплой", "деплой на", "выложить в прод")):
+        return "автодеплой не настроен (RENDER_API_KEY, RENDER_SERVICE_ID, DEPLOY_HEALTH_URL)"
+    return ""
+
+
+async def _capabilities() -> dict[str, bool]:
+    """Что платформа действительно умеет прямо сейчас."""
+    sandbox = False
+    if config.CODE_EXEC_ENABLED:
+        try:
+            sandbox = bool((await tools.sandbox_status())["ok"])
+        except Exception:
+            sandbox = False
+    return {
+        "human": False,          # нет способа остановить задачу и дождаться ответа владельца
+        "browser": False,        # нет браузера и скриншотов
+        "staging": False,        # один сервис, отдельной среды нет
+        "deploy": deploy.configured(),
+        "code": sandbox,
+    }
+
+
+def _apply_capabilities(tasks: list[dict], caps: dict[str, bool]) -> tuple[list[dict], list]:
+    """Снимает невыполнимые задачи и перевешивает их зависимости на оставшиеся.
+
+    Возвращает (задачи, [(снятая задача, причина)]). Если после проверки ничего не
+    осталось, план не трогаем: пусть владелец увидит, что именно было запланировано.
+    """
+    by_id = {t["id"]: t for t in tasks}
+    orig = {t["id"]: list(t["depends_on"]) for t in tasks}
+    dropped = {t["id"]: reason for t in tasks
+               if (reason := _missing_capability(t, caps))}
+    if not dropped:
+        return tasks, []
+
+    def resolve(seq: int, seen: set[int] | None = None) -> list[int]:
+        """Зависимости без снятых задач: задача после снятой ждёт то, чего ждала она."""
+        if seq not in dropped:
+            return [seq] if seq in by_id else []
+        seen = seen or set()
+        if seq in seen:
+            return []
+        seen.add(seq)
+        return [r for d in orig[seq] for r in resolve(d, seen)]
+
+    kept, skipped = [], []
+    for t in tasks:
+        if t["id"] in dropped:
+            skipped.append((t, dropped[t["id"]]))
+            continue
+        deps: list[int] = []
+        for d in orig[t["id"]]:
+            for r in resolve(d):
+                if r not in deps and r != t["id"]:
+                    deps.append(r)
+        kept.append({**t, "depends_on": deps})
+    return (kept, skipped) if kept else (tasks, [])
+
+
+def _chain_depth(tasks: list[dict]) -> int:
+    """Длина самой длинной последовательной цепочки в плане."""
+    by_id = {t["id"]: t for t in tasks}
+    memo: dict[int, int] = {}
+
+    def depth(seq: int) -> int:
+        if seq in memo:
+            return memo[seq]
+        deps = [d for d in by_id[seq]["depends_on"] if d in by_id]
+        memo[seq] = 1 + max((depth(d) for d in deps), default=0)
+        return memo[seq]
+
+    return max((depth(seq) for seq in by_id), default=0)
+
+
+async def _report_skipped(pid: int, skipped: list) -> None:
+    """Сообщает владельцу, какие задачи сняты с плана и почему."""
+    for t, reason in skipped:
+        await db.log_event(pid, "ceo", "task_skipped",
+                           f"снята задача №{t['id']} «{t['title']}»: {reason}")
+        await db.add_owner_task(kind="capability", title=f"[#{pid}] {t['title']}",
+                                steps=f"{reason}. Сделайте это сами или подтвердите, что пропускаем.")
+    names = "; ".join(f"№{t['id']} «{t['title']}»" for t, _ in skipped)
+    await db.notify(f"⚠️ Проект #{pid}: платформа не может сделать это сама — {names}. "
+                    f"Задачи сняты с плана, чтобы не блокировать остальные, и добавлены "
+                    f"в список дел владельца.", project_id=pid)
 
 
 async def _task_context(p: dict, t: dict, by_seq: dict) -> str:

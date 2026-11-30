@@ -83,9 +83,20 @@ LLM_MAX_TOKENS = _int("LLM_MAX_TOKENS", 32000)  # с запасом: модел�
 # у бесплатных тарифов в лимит входят и сам prompt, и зарезервированный max_tokens.
 LLM_SMALL_MAX_TOKENS = _int("LLM_SMALL_MAX_TOKENS", 2048)
 
+# Таймауты одного ответа. Раньше один зависший стрим держал задачу до 15 минут и
+# блокировал всю цепочку зависимых задач; теперь быстрее передаём запрос другому маршруту.
+LLM_FIRST_TOKEN_SEC = float(_env("LLM_FIRST_TOKEN_SEC", "25"))  # ждём первый токен
+LLM_IDLE_SEC = float(_env("LLM_IDLE_SEC", "35"))                # пауза между токенами
+LLM_MAX_GEN_SEC = float(_env("LLM_MAX_GEN_SEC", "360"))         # потолок на весь ответ
+# Если первый маршрут молчит дольше этого — дублируем запрос на следующем свободном.
+LLM_HEDGE_SEC = float(_env("LLM_HEDGE_SEC", "20"))              # 0 — выключить дубли
+
 # Защита от бесконечной работы
 MAX_LLM_CALLS_PER_PROJECT = _int("MAX_LLM_CALLS_PER_PROJECT", 200)
 MAX_TASKS_PER_PROJECT = _int("MAX_TASKS_PER_PROJECT", 20)
+# Самая длинная цепочка «задача → задача → …» в плане CEO. Длиннее — перестраиваем план:
+# последовательная цепочка не даёт команде работать параллельно.
+PLAN_MAX_CHAIN = _int("PLAN_MAX_CHAIN", 4)
 MAX_REVISIONS = _int("MAX_REVISIONS", 2)
 MAX_TASK_ERRORS = _int("MAX_TASK_ERRORS", 3)
 
