@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Установка зависимостей
+        run: pip install -r requirements.txt
+
+      - name: Синтаксис
+        run: python -m compileall -q app tests
+
+      - name: Сквозной цикл компании (mock LLM)
+        run: python -m tests.test_flow
+
+      - name: Доступ к коду платформы
+        run: python -m tests.test_selfdev
+
+      - name: Авто-миграции схемы
+        run: python -m tests.test_migrations
+
+      - name: Автодеплой (подменённый Render API)
+        run: python -m tests.test_deploy
+
+      - name: PR-цикл (подменённый GitHub API)
+        run: python -m tests.test_gitpr
+
+      - name: Разведчик провайдеров (подменённый HTTP)
+        run: python -m tests.test_scout
+
+      - name: Разведка новых провайдеров в вебе
+        run: python -m tests.test_discover
+
+      - name: Проверка плана и здоровья маршрутов
+        run: python -m tests.test_plan_guard
+
+      - name: Карантин мёртвых маршрутов
+        run: python -m tests.test_quarantine
+
+      - name: Само-коммит изменений платформы
+        run: python -m tests.test_selfcommit
+
+      - name: Защита от prompt-injection
+        run: python -m tests.test_safety
+
+      - name: HTTP API на живом процессе
+        run: python -m tests.test_api
+        env:
+          PYTHONUNBUFFERED: "1"
