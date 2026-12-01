@@ -21,6 +21,7 @@ from pydantic import BaseModel
 from . import (actions, config, db, deploy, gitpr, providers, safety, scout, selfcommit,
                selfdev, storage, tools)
 from .agents import ROLES
+from .llm import LLMUnavailable
 from .orchestrator import Orchestrator, _list_files, _project_dir
 
 STATIC = Path(__file__).parent / "static"
@@ -34,6 +35,11 @@ class GoalIn(BaseModel):
 class MessageIn(BaseModel):
     text: str
 
+
+class ChatIn(BaseModel):
+    message: str
+    history: list[dict] = []
+    tier: str = "fast"
 
 class UploadIn(BaseModel):
     filename: str
@@ -166,6 +172,33 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
             await db.log_event(pid, "system", "platform_commit",
                                f"{res.get('commit')} → {res.get('branch') or 'локально'}")
         return res
+
+    @app.post("/api/chat")
+    async def chat(body: ChatIn):
+        """Чат с платформой для мелких задач без создания проекта."""
+        text = (body.message or "").strip()
+        if not text:
+            raise ValueError("сообщение пустое")
+        if len(text) > 8000:
+            raise ValueError("слишком длинное сообщение (до 8000 символов)")
+        tier = body.tier if body.tier in ("fast", "strong", "code") else "fast"
+        messages = [{"role": "system", "content":
+                     "Ты — полезный ассистент платформы AI-компания. "
+                     "Отвечай на русском языке, по делу, без лишней воды. "
+                     "Для мелких задач (объяснить, посчитать, подправить текст, "
+                     "написать короткий фрагмент кода) отвечай сразу, без создания проекта. "
+                     "Если задача большая — предложи пользователю создать проект."}]
+        for m in (body.history or [])[-20:]:
+            role = m.get("role")
+            content = str(m.get("content") or "")[:8000]
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": text})
+        try:
+            reply = await router.chat(tier, messages)
+        except LLMUnavailable as e:
+            raise HTTPException(503, str(e))
+        return {"reply": reply}
 
     @app.post("/api/projects/platform")
     async def create_platform_project(body: GoalIn):

@@ -116,6 +116,7 @@ textarea{resize:vertical;min-height:70px}
     <div class="logo"><span>AI</span>Компания</div>
     <nav>
       <button data-tab="projects" class="active">Проекты</button>
+      <button data-tab="chat">Чат</button>
       <button data-tab="platform">Платформа</button>
       <button data-tab="models">Нейросети</button>
       <button data-tab="settings">Настройки</button>
@@ -134,6 +135,16 @@ textarea{resize:vertical;min-height:70px}
       <div class="grid2">
         <div class="card"><div class="row between"><h2>Проекты</h2><span class="muted small" id="pcount"></span></div><div class="plist" id="plist"></div></div>
         <div id="detail"><div class="card empty">Здесь пока тихо... Ваши ИИ-сотрудники ещё отдыхают. Давайте добавим первого агента в команду?</div></div>
+      </div>
+    </section>
+
+    <section id="tab-chat" hidden>
+      <div class="row between"><h1>Чат с платформой</h1><button class="btn sm" id="chatClear">Очистить</button></div>
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;min-height:420px;max-height:70vh">
+        <div id="chatLog" style="flex:1;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:8px"></div>
+        <div class="row"><select id="chatTier" style="width:160px"><option value="fast">Быстрая</option><option value="strong">Сильная</option><option value="code">Код</option></select>
+          <input id="chatInput" placeholder="Мелкая задача: объяснить, посчитать, подправить текст…" style="flex:1"></div>
+        <div class="row"><button class="btn primary" id="chatSend">Отправить</button><span class="muted small" id="chatState"></span></div>
       </div>
     </section>
 
@@ -240,7 +251,7 @@ $('#modal').addEventListener('click', e => { if (e.target.id==='modal') closeMod
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   S.tab = b.dataset.tab;
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('active', x===b));
-  ['projects','platform','models','settings'].forEach(t => $('#tab-'+t).hidden = t!==S.tab);
+  ['projects','chat','platform','models','settings'].forEach(t => $('#tab-'+t).hidden = t!==S.tab);
   refresh(true);
 });
 
@@ -543,6 +554,37 @@ $('#saveSettings').onclick = async () => {
   const values = {}; document.querySelectorAll('[id^=s_]').forEach(el => values[el.id.slice(2)] = el.type==='checkbox' ? el.checked : el.value);
   try{ toast((await api('/api/settings',{method:'PUT',body:JSON.stringify({values})})).message); }catch(e){ toast(e.message); }
 };
+
+// ---------- чат ----------
+S.chat = JSON.parse(localStorage.getItem('chat_history') || '[]');
+function chatRender(){
+  const log = $('#chatLog'); if (!log) return;
+  log.innerHTML = S.chat.map(m => {
+    const who = m.role === 'user' ? 'Вы' : 'Платформа';
+    const cls = m.role === 'user' ? 'background:var(--accent-soft)' : 'background:var(--panel2)';
+    return `<div style="padding:8px 10px;border-radius:8px;${cls}"><b>${who}</b><div class="md" style="margin-top:4px">${m.role==='user' ? esc(m.content) : md(m.content)}</div></div>`;
+  }).join('');
+  log.scrollTop = log.scrollHeight;
+}
+async function chatSend(){
+  const input = $('#chatInput'); const text = input ? input.value.trim() : '';
+  if (!text) return;
+  S.chat.push({role:'user', content:text}); chatRender();
+  if (input) input.value = '';
+  const st = $('#chatState'); if (st) st.textContent = 'думает…';
+  $('#chatSend').disabled = true;
+  try{
+    const r = await api('/api/chat', {method:'POST', body:JSON.stringify({message:text, history:S.chat.slice(0,-1), tier:$('#chatTier').value})});
+    S.chat.push({role:'assistant', content:r.reply || ''});
+    localStorage.setItem('chat_history', JSON.stringify(S.chat.slice(-50)));
+    chatRender();
+  }catch(e){ toast(e.message); S.chat.pop(); chatRender(); }
+  finally{ $('#chatSend').disabled = false; if (st) st.textContent = ''; }
+}
+$('#chatSend').onclick = chatSend;
+$('#chatInput').addEventListener('keydown', e => { if (e.key==='Enter' && !e.shiftKey){ e.preventDefault(); chatSend(); } });
+$('#chatClear').onclick = () => { S.chat = []; localStorage.removeItem('chat_history'); chatRender(); };
+chatRender();
 
 // ---------- обновление ----------
 let busy = false;
