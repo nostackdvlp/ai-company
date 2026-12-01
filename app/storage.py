@@ -12,7 +12,7 @@ import logging
 import os
 from pathlib import Path
 
-from . import config, db, providers
+from . import config, db, providers, secret_store
 
 log = logging.getLogger("storage")
 
@@ -30,7 +30,14 @@ async def startup_sync() -> None:
         await persist_registry()
 
     # 2. Ключи, добавленные через панель: объединяем с переменными окружения
-    for name, value in (await db.kv_prefix("secret:")).items():
+    for name, stored_value in (await db.kv_prefix("secret:")).items():
+        if secret_store.is_encrypted(stored_value):
+            value = secret_store.decrypt_secret(stored_value)
+        else:
+            # Одноразовая миграция старых plaintext-записей. Без внешнего ключа
+            # не запускаемся с незашифрованными секретами и не перезаписываем их.
+            value = stored_value
+            await db.kv_set(f"secret:{name}", secret_store.encrypt_secret(value))
         current = [k for k in os.environ.get(name, "").split(",") if k.strip()]
         for k in value.split(","):
             if k.strip() and k.strip() not in current:
@@ -62,4 +69,4 @@ async def persist_registry() -> None:
 
 
 async def persist_secret(name: str, joined: str) -> None:
-    await db.kv_set(f"secret:{name}", joined)
+    await db.kv_set(f"secret:{name}", secret_store.encrypt_secret(joined))

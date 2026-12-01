@@ -33,6 +33,17 @@ class ProjectBudgetExceeded(Exception):
     pass
 
 
+def _qa_decision(out: dict) -> tuple[Optional[str], str]:
+    """Разрешает только явный вердикт QA; пустой/неизвестный ответ не одобряет работу."""
+    verdict = str(out.get("verdict") or "").strip().lower()
+    notes = str(out.get("notes") or "").strip()
+    if verdict in ("approve", "revise"):
+        return verdict, notes
+    detail = (f"QA вернул недопустимый вердикт {verdict[:80]!r}; "
+              "результат не принят, требуется повторная проверка.")
+    return None, notes or detail
+
+
 class Orchestrator:
     def __init__(self, router: Router):
         self.router = router
@@ -553,8 +564,10 @@ class Orchestrator:
             return
         if not await self._still_running(pid):
             return
-        verdict = str(out.get("verdict") or "approve").lower()
-        notes = str(out.get("notes") or "").strip()
+        verdict, notes = _qa_decision(out)
+        if verdict is None:
+            await self._task_error(p, t, notes, back_to="review")
+            return
         await db.log_event(pid, "qa", f"review_{verdict}", notes, task_id=t["id"])
 
         if verdict.startswith("rev") and t["revisions"] < config.MAX_REVISIONS:

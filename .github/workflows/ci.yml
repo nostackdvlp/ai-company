@@ -14,6 +14,9 @@ jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # Тестовый ключ; production APP_MASTER_KEY задаётся отдельно в секретах окружения.
+      APP_MASTER_KEY: "hLlGgIIcBmZ4qX5Tj6cbMJRuVVwRkKxfYTgADn4rG5c="
     steps:
       - uses: actions/checkout@v4
 
@@ -58,6 +61,11 @@ jobs:
 
       - name: Само-коммит изменений платформы
         run: python -m tests.test_selfcommit
+
+      - name: QA не одобряет некорректный вердикт
+        run: python -m tests.test_qa_guard
+      - name: Шифрование секретов
+        run: python -m tests.test_secret_store
 
       - name: Защита от prompt-injection
         run: python -m tests.test_safety

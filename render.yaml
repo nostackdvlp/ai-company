@@ -10,6 +10,8 @@ services:
     envVars:
       - key: DATABASE_URL          # строка подключения Supabase (Session pooler, порт 5432)
         sync: false
+      - key: APP_MASTER_KEY        # отдельный мастер-ключ шифрования секретов; Render хранит его между деплоями
+        generateValue: true
       - key: WORKSPACE_DIR         # диск на Render эфемерный: работаем в /tmp, файлы восстанавливаются из базы
         value: /tmp/workspace
       - key: PROVIDERS_FILE

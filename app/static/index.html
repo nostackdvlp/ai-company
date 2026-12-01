@@ -228,13 +228,12 @@ const ago = ts => { const d = Math.max(0, Date.now()/1000 - ts); return d<60? `$
 const fmt = n => Number(n||0).toLocaleString('ru');
 const dur = s => s<60? `${s} с` : `${s/60|0} мин ${s%60} с`;
 
-function token(){ try{ return localStorage.getItem('dash_token')||''; }catch{ return ''; } }
-function setToken(t){
-  try{ localStorage.setItem('dash_token', t); }catch{}
-  // cookie — чтобы работали прямые ссылки на скачивание файлов
-  document.cookie = 'token=' + encodeURIComponent(t) + '; path=/; max-age=31536000; SameSite=Strict' + (location.protocol==='https:' ? '; Secure' : '');
-}
-if (token()) setToken(token());
+let dashboardToken = '';
+function token(){ return dashboardToken; }
+function setToken(t){ dashboardToken = t; }
+// Удаляем сохранённый ранее пароль из localStorage. После успешного запроса
+// сервер устанавливает короткоживущую HttpOnly-cookie, недоступную JavaScript.
+try{ localStorage.removeItem('dash_token'); }catch{}
 async function api(path, opts={}){
   const headers = {'Content-Type':'application/json'}; const t = token(); if (t) headers['X-Token'] = t;
   const r = await fetch(path, {...opts, headers:{...headers, ...(opts.headers||{})}});

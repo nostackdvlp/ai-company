@@ -25,7 +25,6 @@ from .llm import LLMUnavailable
 from .orchestrator import Orchestrator, _list_files, _project_dir
 
 STATIC = Path(__file__).parent / "static"
-ENV_FILE = Path(os.environ.get("ENV_FILE", ".env"))
 
 
 class GoalIn(BaseModel):
@@ -79,12 +78,24 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
             return await call_next(request)
         if config.WEB_PUBLIC and not config.DASHBOARD_TOKEN:
             return JSONResponse({"detail": "панель заблокирована: задайте DASHBOARD_TOKEN"}, status_code=503)
+        authenticated_by_header = False
         if config.DASHBOARD_TOKEN and request.url.path.startswith("/api/"):
-            token = (request.headers.get("x-token") or request.query_params.get("token")
-                     or request.cookies.get("token") or "")
-            if token != config.DASHBOARD_TOKEN:
+            header_token = request.headers.get("x-token") or ""
+            cookie_token = request.cookies.get("token") or ""
+            if header_token != config.DASHBOARD_TOKEN and cookie_token != config.DASHBOARD_TOKEN:
                 return JSONResponse({"detail": "нужен пароль панели"}, status_code=401)
-        return await call_next(request)
+            authenticated_by_header = header_token == config.DASHBOARD_TOKEN
+        response = await call_next(request)
+        # После ввода пароля переводим с JS-доступного токена на HttpOnly cookie.
+        # URL-параметры намеренно не принимаются: они попадают в историю и access-логи.
+        if config.DASHBOARD_TOKEN and request.url.path.startswith("/api/"):
+            if authenticated_by_header or request.cookies.get("token") == config.DASHBOARD_TOKEN:
+                response.set_cookie(
+                    "token", config.DASHBOARD_TOKEN, httponly=True,
+                    secure=request.url.scheme == "https", samesite="strict",
+                    path="/", max_age=12 * 60 * 60,
+                )
+        return response
 
     @app.exception_handler(ValueError)
     async def value_error(_: Request, exc: ValueError):
@@ -458,7 +469,7 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
 
 
 async def _set_env_key(name: str, value: str, append: bool) -> None:
-    """Записывает ключ в базу, в .env (если он есть) и в окружение процесса.
+    """Сохраняет зашифрованный ключ в базе и обновляет окружение процесса.
     append=True — добавить через запятую к уже существующим."""
     if not re.fullmatch(r"[A-Z0-9_]+", name):
         raise ValueError("имя переменной ключа: заглавные латинские буквы, цифры и _")
@@ -474,15 +485,3 @@ async def _set_env_key(name: str, value: str, append: bool) -> None:
     joined = ",".join(current)
     await storage.persist_secret(name, joined)
     os.environ[name] = joined
-    if ENV_FILE.exists():
-        lines = ENV_FILE.read_text(encoding="utf-8").splitlines()
-        for i, line in enumerate(lines):
-            if line.startswith(f"{name}="):
-                lines[i] = f"{name}={joined}"
-                break
-        else:
-            lines.append(f"{name}={joined}")
-        try:
-            ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        except OSError:
-            pass

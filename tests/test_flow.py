@@ -17,6 +17,7 @@ os.environ.update({
     "PROVIDERS_FILE": f"{tmp}/providers.json",
     "ENV_FILE": f"{tmp}/.env",
     "REQUIRE_PLAN_APPROVAL": "true",
+    "APP_MASTER_KEY": "hLlGgIIcBmZ4qX5Tj6cbMJRuVVwRkKxfYTgADn4rG5c=",  # только тестовый ключ
     "NVIDIA_API_KEY": "k1,k2",
     "CLOUDFLARE_API_TOKEN": "", "CLOUDFLARE_ACCOUNT_ID": "",
 })
@@ -119,7 +120,10 @@ async def main() -> None:
     r = client.post("/api/providers", json={"name": "test-prov", "base_url": "https://example.com/v1",
                                             "api_key": "abc"})
     assert r.status_code == 200, r.text
-    assert "TEST_PROV_API_KEY=abc" in open(os.environ["ENV_FILE"]).read()
+    stored_key = await db.kv_get("secret:TEST_PROV_API_KEY")
+    assert stored_key and stored_key.startswith("enc:v1:")
+    assert "abc" not in stored_key
+    assert "TEST_PROV_API_KEY=abc" not in open(os.environ["ENV_FILE"]).read()
     assert client.post("/api/providers/test-prov/keys", json={"api_key": "def"}).status_code == 200
     assert os.environ["TEST_PROV_API_KEY"] == "abc,def"
     assert client.put("/api/settings", json={"values": {"MAX_PARALLEL_TASKS": 7}}).status_code == 200
@@ -131,13 +135,31 @@ async def main() -> None:
     shutil.rmtree(os.environ["WORKSPACE_DIR"])
     os.remove(os.environ["PROVIDERS_FILE"])
     del os.environ["TEST_PROV_API_KEY"]
+    await db.kv_set("secret:LEGACY_TEST_KEY", "legacy-plaintext-test-value")
+    os.environ.pop("LEGACY_TEST_KEY", None)
     providers._registry = None
     await storage.startup_sync()
     assert os.path.exists(f"{ws}/project_{pid}/src/main.py"), "файлы должны восстановиться из базы"
     assert os.path.exists(f"{ws}/project_{pid}/REPORT.md")
     assert "test-prov" in providers.load()["providers"], "реестр должен восстановиться из базы"
     assert os.environ["TEST_PROV_API_KEY"] == "abc,def", "ключи из панели должны восстановиться"
+    migrated = await db.kv_get("secret:LEGACY_TEST_KEY")
+    assert migrated and migrated.startswith("enc:v1:")
+    assert "legacy-plaintext-test-value" not in migrated
+    assert os.environ["LEGACY_TEST_KEY"] == "legacy-plaintext-test-value"
     assert client.get("/health").json()["ok"] is True
+
+    # URL-токен не принимается; успешный вход переводит с заголовка на HttpOnly-cookie.
+    from unittest.mock import patch
+    with patch.object(config, "DASHBOARD_TOKEN", "test-dashboard-password"):
+        secure_client = TestClient(create_app(orch), base_url="https://testserver")
+        assert secure_client.get("/api/overview").status_code == 401
+        assert secure_client.get("/api/overview?token=test-dashboard-password").status_code == 401
+        login = secure_client.get("/api/overview", headers={"X-Token": "test-dashboard-password"})
+        assert login.status_code == 200
+        cookie = login.headers.get("set-cookie", "").lower()
+        assert "httponly" in cookie and "secure" in cookie and "samesite=strict" in cookie
+        assert secure_client.get("/api/overview").status_code == 200
 
     # ---- адреса баз от хостингов ----
     from app.config import _normalize_db_url
