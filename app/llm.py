@@ -229,12 +229,32 @@ class Router:
 
     # ---------- запросы ----------
 
-    async def chat(self, tier: str, messages: list[dict]) -> str:
+    def locked_routes(self, spec: str) -> list[Route]:
+        """Resolve only the exact provider/model, even when not in global tiers."""
+        provider, sep, model = spec.partition(":")
+        if not sep or not provider or not model or model != model.strip():
+            raise ValueError("Укажите модель в формате провайдер:идентификатор")
+        result = []
+        for lane in self.lanes.values():
+            if lane.provider != provider:
+                continue
+            key = f"{lane.name}:{model}"
+            route = self.all_routes.get(key)
+            if route is None:
+                route = Route(lane, model)
+                self._apply_saved_quarantine(route)
+                self.all_routes[key] = route
+            result.append(route)
+        return result
+
+    async def chat(self, tier: str, messages: list[dict], model_lock: str | None = None) -> str:
         if config.LLM_MOCK:
+            if model_lock:
+                raise LLMUnavailable(time.time() + 60, "Тестовый режим не поддерживает строгий выбор модели")
             return mock_response(messages)
-        routes = self.routes.get(tier) or self.routes.get("strong") or []
+        routes = self.locked_routes(model_lock) if model_lock else (self.routes.get(tier) or self.routes.get("strong") or [])
         if not routes:
-            raise LLMUnavailable(time.time() + 3600, "нет ни одной доступной модели (проверьте ключи в .env)")
+            raise LLMUnavailable(time.time() + 3600, f"Выбранная модель недоступна: {model_lock}" if model_lock else "нет ни одной доступной модели (проверьте ключи в .env)")
         errors: list[str] = []
         order = [r for r in self._dispatch_order(routes, time.time())
                  if r.cooldown_until <= time.time()]
@@ -741,9 +761,9 @@ def parse_json(text: str) -> Optional[dict]:
     return None
 
 
-async def complete_json(router: Router, tier: str, system: str, user: str) -> dict:
+async def complete_json(router: Router, tier: str, system: str, user: str, model_lock: str | None = None) -> dict:
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    text = await router.chat(tier, messages)
+    text = await router.chat(tier, messages, model_lock=model_lock) if model_lock else await router.chat(tier, messages)
     obj = parse_json(text)
     if obj is not None:
         return obj
@@ -752,7 +772,7 @@ async def complete_json(router: Router, tier: str, system: str, user: str) -> di
         {"role": "user", "content": "Ответ не является корректным JSON. Верни тот же ответ "
                                     "строго одним JSON-объектом, без пояснений и без ```."},
     ]
-    text = await router.chat(tier, messages)
+    text = await router.chat(tier, messages, model_lock=model_lock) if model_lock else await router.chat(tier, messages)
     obj = parse_json(text)
     if obj is None:
         raise ValueError(f"модель не вернула JSON: {text[:300]}")

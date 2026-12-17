@@ -193,7 +193,14 @@ class Orchestrator:
         calls = await db.bump_llm_calls(pid)
         if calls > config.MAX_LLM_CALLS_PER_PROJECT:
             raise ProjectBudgetExceeded()
-        return await complete_json(self.router, tier, system, user)
+        p = await db.get_project(pid)
+        if p is None:
+            raise ValueError("Проект не найден")
+        model_lock = p.get("model_lock")
+        result = await complete_json(self.router, tier, system, user, model_lock=model_lock)
+        if model_lock:
+            await db.log_event(pid, "system", "model_used", f"Получен ответ: {model_lock}")
+        return result
 
     # ---------- агент с инструментами ----------
 
@@ -216,12 +223,18 @@ class Orchestrator:
         if allowed:
             system = system + "\n\n" + tools_prompt(allowed, config.MAX_TOOL_STEPS)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        p = await db.get_project(pid)
+        if p is None:
+            raise ValueError("Проект не найден")
+        model_lock = p.get("model_lock")
         steps = repairs = 0
         while True:
             calls = await db.bump_llm_calls(pid)
             if calls > config.MAX_LLM_CALLS_PER_PROJECT:
                 raise ProjectBudgetExceeded()
-            text = await self.router.chat(tier, messages)
+            text = await self.router.chat(tier, messages, model_lock=model_lock) if model_lock else await self.router.chat(tier, messages)
+            if model_lock:
+                await db.log_event(pid, actor or "system", "model_used", f"Получен ответ: {model_lock}")
             obj = parse_json(text)
             if obj is None:
                 repairs += 1

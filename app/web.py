@@ -16,7 +16,7 @@ from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from . import (actions, config, db, deploy, gitpr, providers, safety, scout, selfcommit,
                selfdev, storage, tools)
@@ -29,7 +29,14 @@ ENV_FILE = Path(os.environ.get("ENV_FILE", ".env"))
 
 
 class GoalIn(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
     goal: str
+    model_lock: Optional[str] = None
+
+
+class ModelTestIn(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+    model_lock: str
 
 
 class MessageIn(BaseModel):
@@ -139,8 +146,22 @@ def create_app(orchestrator: Orchestrator) -> FastAPI:
 
     @app.post("/api/projects")
     async def create_project(body: GoalIn):
-        pid = await actions.create_project(body.goal, source="web")
+        model_lock = (body.model_lock or "").strip() or None
+        if model_lock and not router.locked_routes(model_lock):
+            raise ValueError("У выбранного провайдера нет доступного ключа")
+        pid = await actions.create_project(body.goal, source="web", model_lock=model_lock)
         return {"id": pid}
+
+    @app.post("/api/models/test")
+    async def test_model(body: ModelTestIn):
+        spec = body.model_lock.strip()
+        if not router.locked_routes(spec):
+            raise ValueError("У выбранного провайдера нет доступного ключа")
+        try:
+            reply = await router.chat("fast", [{"role":"user","content":"Ответь одним словом OK."}], model_lock=spec)
+        except LLMUnavailable as e:
+            raise HTTPException(503, str(e))
+        return {"model": spec, "reply": reply[:200]}
 
     # ---------- развитие самой платформы ----------
 

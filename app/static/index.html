@@ -129,6 +129,8 @@ textarea{resize:vertical;min-height:70px}
         <div style="flex:1">
           <h2>С возвращением! Рады снова видеть вас за работой. Давайте создадим что-то потрясающее?</h2>
           <textarea id="goal" placeholder="Например: подготовь анализ рынка и MVP лендинга — мы разберёмся с остальным"></textarea>
+          <label for="modelLock" class="small muted">Модель проекта (необязательно, без резервных моделей)</label>
+          <div class="row" style="margin-top:6px"><input id="modelLock" style="flex:1;min-width:0" placeholder="polza:openai/gpt-6.1-terra"><button class="btn sm" id="testModelBtn" type="button">Проверить</button></div>
         </div>
         <button class="btn primary" id="goalBtn" aria-label="Запустить задачу">🚀 Запустить задачу</button>
       </div>
@@ -300,6 +302,7 @@ async function loadDetail(){
     <div class="card">
       <div class="row between"><h1 style="margin:0">#${p.id} ${esc(p.title || 'Новый проект')}</h1>${badge(p.status)}</div>
       <p class="muted" style="margin:8px 0 12px">${esc(p.goal)}</p>
+      ${p.model_lock ? `<p class="small">Только модель <b>${esc(p.model_lock)}</b> · без переключения</p>` : ''}
       <div class="row" style="margin-bottom:12px">${btns.join('')}</div>
       ${tasks.length ? `<div class="row between small muted"><span>Выполнено задач: ${done} из ${tasks.length}</span><span>обращений к нейросетям: ${p.llm_calls}</span></div><div class="progress" style="margin:6px 0 4px"><div style="width:${pct}%"></div></div>` : ''}
       ${paused ? `<div class="badge b-cooldown" style="margin-top:8px">пауза из-за лимитов ещё ~${Math.ceil((p.paused_until-Date.now()/1000)/60)} мин</div>` : ''}
@@ -368,10 +371,17 @@ async function viewFile(path){
     openModal(path, `<p><a class="btn sm" href="${dl}">Скачать</a></p>${body}`);
   }catch(e){ toast(e.message); }
 }
+$('#testModelBtn').onclick = async () => {
+  const model_lock = $('#modelLock').value.trim(); if (!model_lock) return toast('Введите провайдер:модель');
+  $('#testModelBtn').disabled = true;
+  try { const r = await api('/api/models/test', {method:'POST',body:JSON.stringify({model_lock})}); toast(r.model + ': ' + r.reply); }
+  catch(e) { toast(e.message); }
+  finally { $('#testModelBtn').disabled = false; }
+};
 $('#goalBtn').onclick = async () => {
   const goal = $('#goal').value.trim(); if (!goal) return;
   $('#goalBtn').disabled = true;
-  try{ const r = await api('/api/projects', {method:'POST', body:JSON.stringify({goal})}); $('#goal').value=''; toast(`Проект #${r.id} создан — CEO составляет план`); S.pid = r.id; refresh(true); }
+  try{ const r = await api('/api/projects', {method:'POST', body:JSON.stringify({goal,model_lock:$('#modelLock').value.trim() || null})}); $('#goal').value=''; toast(`Проект #${r.id} создан — CEO составляет план`); S.pid = r.id; refresh(true); }
   catch(e){ toast(e.message); } finally{ $('#goalBtn').disabled = false; }
 };
 

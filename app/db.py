@@ -26,6 +26,7 @@ projects = Table(
     "projects", metadata,
     Column("id", Integer, primary_key=True),
     Column("goal", Text, nullable=False),
+    Column("model_lock", Text, nullable=True),
     Column("title", String(300), default=""),
     # planning → awaiting_approval → running → done | failed | cancelled | rejected
     Column("status", String(30), nullable=False, default="planning"),
@@ -275,9 +276,9 @@ async def insert_returning_id(table: Table, **values) -> int:
 
 # ---------- проекты ----------
 
-async def create_project(goal: str) -> int:
+async def create_project(goal: str, model_lock: str | None = None) -> int:
     now = time.time()
-    return await insert_returning_id(projects, goal=goal, status="planning",
+    return await insert_returning_id(projects, goal=goal, model_lock=model_lock, status="planning",
                                      created_at=now, updated_at=now)
 
 

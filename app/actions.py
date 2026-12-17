@@ -9,11 +9,13 @@ from . import config, db
 FINISHED = ("done", "failed", "cancelled", "rejected")
 
 
-async def create_project(goal: str, source: str = "telegram") -> int:
+async def create_project(goal: str, source: str = "telegram", model_lock: str | None = None) -> int:
     goal = goal.strip()
     if len(goal) < 10:
         raise ValueError("Опишите цель подробнее: что нужно получить в итоге?")
-    pid = await db.create_project(goal)
+    pid = await db.create_project(goal, model_lock=model_lock)
+    if model_lock:
+        await db.log_event(pid, "owner", "model_lock", f"Только {model_lock}; резервные модели запрещены")
     await db.log_event(pid, "owner", "goal", f"[{source}] {goal}")
     return pid
 
